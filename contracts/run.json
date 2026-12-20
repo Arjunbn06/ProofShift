@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proofshift.local/contracts/run.json",
+  "title": "ProofShift Agent-Platform Run Contract",
+  "description": "Shared, sponsor-independent HTTP API and artifact handoff contract for creating and polling verification runs. Idempotency key is the unique tuple (case_id, base_sha, seed).",
+  "type": "object",
+  "x-contract-version": "1.0.0",
+  "x-lifecycle": [
+    "queued",
+    "running",
+    "testing",
+    "verified",
+    "rejected",
+    "error"
+  ],
+  "x-lifecycle-transitions": {
+    "queued": ["running", "error"],
+    "running": ["testing", "error"],
+    "testing": ["verified", "rejected", "error"],
+    "verified": [],
+    "rejected": [],
+    "error": []
+  },
+  "x-artifact-layout": {
+    "root": "runs/{run_id}/",
+    "agent_produced": [
+      "A.diff",
+      "B.diff",
+      "test_reproducer.py"
+    ],
+    "platform_produced": [
+      "results.json",
+      "logs/"
+    ]
+  },
+  "properties": {
+    "request": {
+      "$ref": "#/$defs/RunRequest"
+    },
+    "create_response": {
+      "$ref": "#/$defs/RunCreateResponse"
+    },
+    "status_response": {
+      "$ref": "#/$defs/RunStatusResponse"
+    }
+  },
+  "$defs": {
+    "LifecycleStatus": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "running",
+        "testing",
+        "verified",
+        "rejected",
+        "error"
+      ],
+      "description": "Terminal states are verified, rejected, and error. Every terminal state must record a non-empty reason."
+    },
+    "TerminalStatus": {
+      "type": "string",
+      "enum": [
+        "verified",
+        "rejected",
+        "error"
+      ]
+    },
+    "CandidateId": {
+      "type": ["string", "null"],
+      "enum": ["A", "B", null],
+      "description": "Active or winning candidate identifier."
+    },
+    "RunRequest": {
+      "title": "POST /runs Request",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case_id", "base_sha", "seed"],
+      "properties": {
+        "case_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._-]+$",
+          "description": "Identifier for the target case (e.g., C04)."
+        },
+        "base_sha": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[0-9a-fA-F]+$",
+          "description": "Git commit SHA representing the immutable base revision to test and patch."
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Deterministic seed used to form the idempotency key with case_id and base_sha."
+        }
+      },
+      "examples": [
+        {
+          "case_id": "C04",
+          "base_sha": "abc123",
+          "seed": 7
+        }
+      ]
+    },
+    "RunCreateResponse": {
+      "title": "POST /runs Response",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "status"],
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9._-]+$",
+          "description": "Unique platform-assigned run identifier (e.g., R04). Repeated identical (case_id, base_sha, seed) requests return the existing run_id."
+        },
+        "status": {
+          "$ref": "#/$defs/LifecycleStatus"
+        },
+        "idempotent_replay": {
+          "type": "boolean",
+          "description": "PROPOSED EXTENSION: True when an existing run was returned for a duplicate (case_id, base_sha, seed) submission."
+        }
+      },
+      "examples": [
+        {
+          "run_id": "R04",
+          "status": "queued"
+        }
+      ]
+    },
+    "RunStatusResponse": {
+      "title": "GET /runs/{run_id} Response",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "attempt", "candidate"],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/LifecycleStatus"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "1-based attempt number once execution starts (0 while queued)."
+        },
+        "candidate": {
+          "$ref": "#/$defs/CandidateId"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "PROPOSED EXTENSION: Echoes the run identifier."
+        },
+        "case_id": {
+          "type": "string",
+          "description": "PROPOSED EXTENSION: Echoes the case identifier."
+        },
+        "base_sha": {
+          "type": "string",
+          "description": "PROPOSED EXTENSION: Echoes the resolved base commit SHA."
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "PROPOSED EXTENSION: Echoes the request seed."
+        },
+        "reason": {
+          "type": ["string", "null"],
+          "description": "PROPOSED EXTENSION: Mandatory explanation when status is verified, rejected, or error."
+        },
+        "winning_candidate": {
+          "$ref": "#/$defs/CandidateId",
+          "description": "PROPOSED EXTENSION: Winning candidate selected by Judge when status is verified."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "PROPOSED EXTENSION: ISO-8601 UTC timestamp when the run was created."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "PROPOSED EXTENSION: ISO-8601 UTC timestamp of the last status update."
+        }
+      },
+      "examples": [
+        {
+          "status": "testing",
+          "attempt": 1,
+          "candidate": "A"
+        }
+      ]
+    },
+    "RunMetadataProposal": {
+      "title": "PROPOSED OPTIONAL runs/{run_id}/metadata.json",
+      "description": "Optional agent-supplied sidecar metadata (not required by the base contract). Never trusted for verification pass/fail decisions.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_failure_reason": {
+          "type": "string",
+          "description": "Expected failure type or message pattern when test_reproducer.py runs against base_sha."
+        },
+        "allowed_paths": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional hint for target source paths; platform enforces its own explicit allowlist regardless."
+        },
+        "agent_notes": {
+          "type": "string",
+          "description": "Non-authoritative diagnostic notes for display in the dashboard."
+        }
+      }
+    }
+  }
+}

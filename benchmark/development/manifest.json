@@ -1,0 +1,42 @@
+{
+  "benchmark_id": "dev-pricing-001",
+  "development_only": true,
+  "exclude_from_final_benchmark": true,
+  "description": "Development-only Python pricing fixture with an intentional tax-before-discount bug for verifying ProofShift platform infrastructure before real agent integration.",
+  "allowed_source_paths": [
+    "src/pricing/"
+  ],
+  "buggy_dir": "benchmark/development/buggy",
+  "correct_dir": "benchmark/development/correct",
+  "reproducer_test": "benchmark/development/reproducer/test_reproducer.py",
+  "regression_tests": "tests/test_calculator.py",
+  "hidden_check_test": "benchmark/development/hidden_checks/test_dev_hidden.py",
+  "expected_failure_reason": "AssertionError",
+  "expected_outcomes": {
+    "buggy": {
+      "regression_tests": "passed",
+      "reproducer": "failed",
+      "hidden_check": "failed"
+    },
+    "correct": {
+      "regression_tests": "passed",
+      "reproducer": "passed",
+      "hidden_check": "passed"
+    },
+    "valid_candidate": {
+      "patch": "benchmark/development/patches/valid_candidate.diff",
+      "reproducer_after_patch": "passed",
+      "regression_tests": "passed",
+      "hidden_check": "passed",
+      "expected_verification_status": "verified"
+    },
+    "regression_candidate": {
+      "patch": "benchmark/development/patches/regression_candidate.diff",
+      "reproducer_after_patch": "passed",
+      "regression_tests": "failed",
+      "hidden_check": "passed",
+      "expected_verification_status": "rejected",
+      "expected_regression_failure": "test_calculate_line_total_zero_quantity"
+    }
+  }
+}

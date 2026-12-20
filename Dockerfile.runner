@@ -1,0 +1,26 @@
+# ProofShift disposable execution runner image.
+# Runs untrusted candidate patches and tests as an unprivileged user (UID/GID 10001)
+# under a read-only root filesystem, dropped capabilities, and no network access.
+
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONNOUSERSITE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HOME=/tmp
+
+# Keep dependencies minimal and pinned to match the platform test runner.
+RUN python -m pip install --no-cache-dir "pytest==9.2.0" \
+    && groupadd --gid 10001 runner \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin runner \
+    && mkdir -p /workspace /tests /reports \
+    && chown 10001:10001 /reports \
+    && chmod 0555 /workspace /tests \
+    && chmod 0755 /reports
+
+WORKDIR /workspace
+USER 10001:10001
+
+CMD ["python", "-m", "pytest", "--version"]
