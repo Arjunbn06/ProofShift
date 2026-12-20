@@ -39,7 +39,7 @@ export async function runTirion(
       env: {
         ...process.env,
         TIRION_BUILD_PROVIDER_PROFILE: "ollama",
-        TIRION_BUILD_BASE_MODEL: "qwen2.5:3b"
+        TIRION_BUILD_BASE_MODEL: "qwen2.5-coder:3b"
       },
       timeout: 210000,
       maxBuffer: 10 * 1024 * 1024

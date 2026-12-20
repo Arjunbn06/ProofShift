@@ -7,6 +7,7 @@ type OllamaResponse = {
   message: {
     content: string;
   };
+  done_reason?: string;
 };
 
 export async function askLLM(
@@ -14,9 +15,17 @@ export async function askLLM(
   userPrompt: string
 ): Promise<string> {
 
+  const expectsJSON = /return only JSON/i.test(systemPrompt);
+
   const messages: Message[] = [
-    { role: "system", content: systemPrompt },
-    { role: "user", content: userPrompt }
+    {
+      role: "system",
+      content: systemPrompt + "\nBe concise."
+    },
+    {
+      role: "user",
+      content: userPrompt
+    }
   ];
 
   const response = await fetch(
@@ -27,11 +36,14 @@ export async function askLLM(
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "qwen2.5:3b",
+        model: "qwen2.5-coder:3b",
         messages,
         stream: false,
+        ...(expectsJSON ? { format: "json" } : {}),
         options: {
-          temperature: 0.1
+          temperature: 0.1,
+          num_ctx: 8192,
+          num_predict: 1024
         }
       }),
       signal: AbortSignal.timeout(180000)
@@ -43,6 +55,14 @@ export async function askLLM(
   }
 
   const data = await response.json() as OllamaResponse;
+
+  if (data.done_reason === "length") {
+    throw new Error("Model output truncated");
+  }
+
+  if (!data.message?.content?.trim()) {
+    throw new Error("Empty model response");
+  }
 
   return data.message.content;
 }
