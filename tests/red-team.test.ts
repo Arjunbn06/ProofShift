@@ -1,0 +1,70 @@
+import { describe, it, expect } from "vitest";
+import { redTeam } from "../agents/red-team";
+import type { BugTask } from "../contracts/types";
+
+const task: BugTask = {
+  taskId: "PS-001",
+  filePath: "tests/fixtures/scout-checkout.py",
+  suspectedBug: "Negative quantities accepted",
+  reasoning: "No quantity validation",
+  severity: "high",
+  status: "pending"
+};
+
+const requirements =
+  "Negative quantities must raise ValueError.";
+
+const validPlan = {
+  testName: "test_negative_quantity",
+  input: "checkout(100, -2)",
+  expectedBehavior: "Raises ValueError",
+  predictedActualBehavior: "Returns -200",
+  assertion: "Expect ValueError"
+};
+
+describe("Red Team Agent", () => {
+
+  it("generates a valid test plan", async () => {
+    const mockLLM = async () =>
+      JSON.stringify(validPlan);
+
+    const result = await redTeam(
+      task, requirements, mockLLM
+    );
+
+    expect(result.taskId).toBe("PS-001");
+    expect(result.testName)
+      .toBe("test_negative_quantity");
+    expect(result.expectedBehavior)
+      .toBe("Raises ValueError");
+  });
+
+  it("rejects incomplete test plans", async () => {
+    const mockLLM = async () =>
+      JSON.stringify({ testName: "test_bug" });
+
+    await expect(
+      redTeam(task, requirements, mockLLM)
+    ).rejects.toThrow();
+  });
+
+  it("rejects malformed JSON", async () => {
+    const mockLLM = async () => "invalid JSON";
+
+    await expect(
+      redTeam(task, requirements, mockLLM)
+    ).rejects.toThrow();
+  });
+
+  it("rejects empty assertions", async () => {
+    const mockLLM = async () =>
+      JSON.stringify({
+        ...validPlan,
+        assertion: ""
+      });
+
+    await expect(
+      redTeam(task, requirements, mockLLM)
+    ).rejects.toThrow();
+  });
+});
