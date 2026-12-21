@@ -1,3 +1,4 @@
+import { cleanJSON } from "../contracts/json-clean";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { askLLM } from "../integrations/ollama";
@@ -54,10 +55,7 @@ Severity must be low, medium or high.
     userPrompt
   );
 
-  const cleaned = rawResponse
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "");
+  const cleaned = cleanJSON(rawResponse);
 
   const result = JSON.parse(cleaned);
 

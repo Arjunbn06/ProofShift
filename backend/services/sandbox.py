@@ -236,7 +236,7 @@ def check_docker_available(
     """Check whether Docker CLI can reach the daemon and whether the runner image exists."""
     try:
         info = subprocess.run(
-            [docker_binary, "info", "--format", "{{.ServerVersion}}"],
+            [docker_binary, "version", "--format", "{{.Server.Version}}"],
             capture_output=True,
             text=True,
             timeout=timeout_seconds,

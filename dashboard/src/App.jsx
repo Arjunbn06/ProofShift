@@ -168,8 +168,7 @@ export default function App() {
 
   const selectedRun = runs.find((r) => r.run_id === selectedRunId) || null;
   const candA = runResults?.candidates?.A || null;
-  const candB = runResults?.candidates?.B || null;
-  const reproSource = candA || candB || null;
+  const reproSource = candA || null;
   const judge = runResults?.judge_decision || null;
   const gateKeys = [
     ["original_reproducer_failed_as_expected", "Original reproducer failed as expected"],
@@ -269,7 +268,7 @@ export default function App() {
               <MetricCard
                 label="Autonomous Time"
                 value={formatDuration(summary?.autonomous_execution_duration_seconds)}
-                hint={`Cost: ₹${summary?.actual_additional_cost_inr ?? 0}`}
+                hint="Cost not metered"
               />
             </section>
 
@@ -423,36 +422,32 @@ export default function App() {
                   </div>
                 </div>
 
-                {(candA || candB) && (
+                {(candA) && (
                   <div className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-900">
                     <div className="border-b border-slate-800 px-4 py-3 text-sm font-semibold">
-                      Candidate A vs B Verification Gates
+                      Candidate A Verification Gates
                     </div>
                     <table className="w-full text-left text-xs">
                       <thead className="border-b border-slate-800 uppercase text-slate-400">
                         <tr>
                           <th className="px-4 py-2">Check / Metric</th>
                           <th className="px-4 py-2">Candidate A</th>
-                          <th className="px-4 py-2">Candidate B</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800">
                         <tr>
                           <td className="px-4 py-2 font-medium">Verification Status</td>
                           <td className="px-4 py-2"><Badge status={candA?.verification_status} /></td>
-                          <td className="px-4 py-2"><Badge status={candB?.verification_status} /></td>
                         </tr>
-                        {gateKeys.map(([k, label]) => (
+                        {gateKeys.filter(([k]) => k in (candA?.gates || {})).map(([k, label]) => (
                           <tr key={k}>
                             <td className="px-4 py-2">{label}</td>
                             <td className="px-4 py-2"><GateBadge passed={candA?.gates?.[k]} /></td>
-                            <td className="px-4 py-2"><GateBadge passed={candB?.gates?.[k]} /></td>
                           </tr>
                         ))}
                         <tr>
                           <td className="px-4 py-2">Regressions</td>
                           <td className="px-4 py-2">{candA?.regression_count ?? "N/A"}</td>
-                          <td className="px-4 py-2">{candB?.regression_count ?? "N/A"}</td>
                         </tr>
                         <tr>
                           <td className="px-4 py-2">SonarQube Gate / Scan ID</td>
@@ -467,37 +462,22 @@ export default function App() {
                               </div>
                             )}
                           </td>
-                          <td className="px-4 py-2">
-                            <div>
-                              <strong>{candB?.sonarqube_quality_gate_status}</strong>{" "}
-                              ({candB?.sonarqube_scan_id || "no scan ID"})
-                            </div>
-                            {candB?.sonarqube?.reason && (
-                              <div className="mt-0.5 text-[11px] text-amber-300">
-                                {candB.sonarqube.reason}
-                              </div>
-                            )}
-                          </td>
                         </tr>
                         <tr>
                           <td className="px-4 py-2">New High-Severity Issues</td>
                           <td className="px-4 py-2">{candA?.new_high_severity_issues ?? "UNVERIFIED"}</td>
-                          <td className="px-4 py-2">{candB?.new_high_severity_issues ?? "UNVERIFIED"}</td>
                         </tr>
                         <tr>
                           <td className="px-4 py-2">Changed Lines</td>
                           <td className="px-4 py-2">{candA?.changed_lines ?? "—"}</td>
-                          <td className="px-4 py-2">{candB?.changed_lines ?? "—"}</td>
                         </tr>
                         <tr>
                           <td className="px-4 py-2">Duration</td>
                           <td className="px-4 py-2">{formatDuration(candA?.execution_duration_seconds)}</td>
-                          <td className="px-4 py-2">{formatDuration(candB?.execution_duration_seconds)}</td>
                         </tr>
                         <tr>
                           <td className="px-4 py-2">Rejection Reason</td>
                           <td className="px-4 py-2 text-rose-300">{candA?.rejection_reason || "—"}</td>
-                          <td className="px-4 py-2 text-rose-300">{candB?.rejection_reason || "—"}</td>
                         </tr>
                       </tbody>
                     </table>
@@ -505,7 +485,7 @@ export default function App() {
                 )}
 
                 <div className="grid gap-4 md:grid-cols-2">
-                  {["A", "B"].map((cid) => (
+                  {["A"].map((cid) => (
                     <div key={cid} className="rounded-lg border border-slate-800 bg-slate-900 p-4">
                       <h3 className="text-sm font-semibold">Candidate {cid} Diff</h3>
                       <pre className="mt-2 max-h-64 overflow-auto rounded bg-slate-950 p-3 text-xs text-slate-300">

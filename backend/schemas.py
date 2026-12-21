@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 LifecycleStatus = Literal["queued", "running", "testing", "verified", "rejected", "error"]
-CandidateLiteral = Literal["A", "B"]
+CandidateLiteral = Literal["A"]
 
 
 class RunCreateRequest(BaseModel):

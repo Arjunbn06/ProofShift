@@ -78,7 +78,11 @@ class Settings(BaseSettings):
     max_modified_files: int = 10
 
     # Extra safety guard
-    enable_dev_stub_agent: bool = True
+    enable_dev_stub_agent: bool = False
+    benchmark_mode: bool = False
+    sonar_organization: str = ""
+    sonar_base_key: str = ""
+    sonar_candidate_key: str = ""
 
     @property
     def allowed_source_paths(self) -> list[str]:

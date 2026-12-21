@@ -93,9 +93,9 @@ export async function pipeline(job:Job,mode:'ollama'|'tirion'|'fixture',root:str
       const evidenceTestPassed=await check('candidateEvidence',c,s.suite!)
       const regressionPassed=await check('candidateRegression',c,regression)
       const hiddenTestsPassed=await check('candidateHidden',c,hidden)
-      const qualityGatePassed=await check('localPolicy',c,s.suite!,fn)
-      const accepted=evidenceTestPassed&&regressionPassed&&hiddenTestsPassed&&qualityGatePassed
-      s.verification={taskId:s.task!.taskId,evidenceTestPassed,regressionPassed,hiddenTestsPassed,qualityGatePassed,accepted}
+      const localPolicyPassed=await check('localPolicy',c,s.suite!,fn)
+      const accepted=evidenceTestPassed&&regressionPassed&&hiddenTestsPassed&&localPolicyPassed
+      s.verification={taskId:s.task!.taskId,evidenceTestPassed,regressionPassed,hiddenTestsPassed,localPolicyPassed,accepted}
       s.task!.status=accepted?'accepted':'rejected'
       if(!accepted) reject('Judge rejected candidate')
     }

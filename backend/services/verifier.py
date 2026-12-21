@@ -4,7 +4,7 @@ Security & correctness invariants:
 - Missing, errored, timed-out, or UNVERIFIED checks NEVER count as passing.
 - Trusted tests, hidden checks, and `test_reproducer.py` remain immutable and read-only
   across before-and-after executions.
-- Candidate A and Candidate B always execute in completely separate snapshots and containers.
+- The original and candidate run in separate snapshots and containers.
 - Writes `runs/{run_id}/results.json` conforming to `contracts/results.json`.
 - Includes a clearly labeled deterministic development stub (`stage_dev_stub_artifacts`)
   for testing the platform independently of the real AI agent.
@@ -90,16 +90,16 @@ def stage_dev_stub_artifacts(run_dir: Path, benchmark_dir: Path) -> dict[str, st
     """DEVELOPMENT STUB (NOT A REAL AI AGENT): Copy dev benchmark artifacts into `runs/{run_id}/`."""
     run_dir.mkdir(parents=True, exist_ok=True)
     mapping = {
-        "A.diff": benchmark_dir / "patches" / "valid_candidate.diff",
-        "B.diff": benchmark_dir / "patches" / "regression_candidate.diff",
         "test_reproducer.py": benchmark_dir / "reproducer" / "test_reproducer.py",
     }
+    mapping["A.diff"] = benchmark_dir / "patches" / "valid_candidate.diff"
     copied: dict[str, str] = {}
     for dest_name, src in mapping.items():
         if not src.exists():
             raise FileNotFoundError(f"Development stub artifact missing: {src}")
         dest = run_dir / dest_name
-        shutil.copyfile(src, dest)
+        from backend.atomic import publish
+        publish(dest, src.read_text())
         copied[dest_name] = str(dest)
     return copied
 
@@ -107,67 +107,14 @@ def stage_dev_stub_artifacts(run_dir: Path, benchmark_dir: Path) -> dict[str, st
 def evaluate_judge_decision(
     candidates: dict[str, dict[str, Any]],
     *,
-    decided_by: str = "dev_stub_judge",
+    decided_by: str = "verification_worker",
 ) -> dict[str, Any]:
-    """Deterministic implementation of the documented Judge selection rules.
-
-    Rules:
-    1. Discard any candidate whose `verification_status != "verified"`.
-    2. If both pass, prefer fewer `changed_lines`.
-    3. If still tied, prefer lower `execution_duration_seconds`.
-    4. If exact tie, prefer candidate `A`.
-    5. If neither passes, abstain (`selected_candidate=None`).
-    """
-    passing = [
-        (cid, ev)
-        for cid, ev in candidates.items()
-        if ev.get("verification_status") == "verified"
-    ]
-    if not passing:
-        return {
-            "selected_candidate": None,
-            "reason": "Abstained: neither candidate satisfied all mandatory verification gates.",
-            "decided_by": decided_by,
-            "tie_breaker": "abstain",
-        }
-    if len(passing) == 1:
-        cid, _ = passing[0]
-        return {
-            "selected_candidate": cid,
-            "reason": f"Candidate {cid} is the only candidate passing all mandatory verification gates.",
-            "decided_by": decided_by,
-            "tie_breaker": "only_passing",
-        }
-
-    # Both candidates passed.
-    (cid_a, ev_a), (cid_b, ev_b) = sorted(passing, key=lambda item: item[0])
-    lines_a = int(ev_a.get("changed_lines", 0))
-    lines_b = int(ev_b.get("changed_lines", 0))
-    if lines_a != lines_b:
-        winner = cid_a if lines_a < lines_b else cid_b
-        return {
-            "selected_candidate": winner,
-            "reason": f"Both passed; candidate {winner} has fewer changed lines ({min(lines_a, lines_b)} vs {max(lines_a, lines_b)}).",
-            "decided_by": decided_by,
-            "tie_breaker": "fewer_changed_lines",
-        }
-
-    dur_a = float(ev_a.get("execution_duration_seconds", 0.0))
-    dur_b = float(ev_b.get("execution_duration_seconds", 0.0))
-    if dur_a != dur_b:
-        winner = cid_a if dur_a < dur_b else cid_b
-        return {
-            "selected_candidate": winner,
-            "reason": f"Both passed with identical changed lines ({lines_a}); candidate {winner} ran faster ({min(dur_a, dur_b):.2f}s vs {max(dur_a, dur_b):.2f}s).",
-            "decided_by": decided_by,
-            "tie_breaker": "lower_execution_time",
-        }
-
+    passed = candidates.get("A", {}).get("verification_status") == "verified"
     return {
-        "selected_candidate": cid_a,
-        "reason": f"Both passed with identical changed lines ({lines_a}) and execution time; selected {cid_a}.",
+        "selected_candidate": "A" if passed else None,
+        "reason": "A passed all mandatory gates." if passed else "A did not satisfy all mandatory gates.",
         "decided_by": decided_by,
-        "tie_breaker": "exact_tie_prefer_A",
+        "tie_breaker": "only_passing" if passed else "abstain",
     }
 
 
@@ -193,7 +140,7 @@ class PipelineConfig:
     sonar_config: SonarConfig = field(default_factory=SonarConfig)
     max_changed_lines: int = 500
     max_modified_files: int = 10
-    candidate_ids: tuple[str, ...] = ("A", "B")
+    benchmark_mode: bool = False
 
 
 class VerificationPipeline:
@@ -299,7 +246,7 @@ class VerificationPipeline:
             base_snapshot_error = f"Failed creating base snapshot: {exc}"
 
         try:
-            # 1. Run reproducer on unmodified base revision (once, immutable across A and B).
+            # 1. Run reproducer on unmodified base revision.
             orig_repro_result: TestExecutionResult | None = None
             base_sonar: SonarScanResult | None = None
             if base_snapshot_error is None:
@@ -320,7 +267,7 @@ class VerificationPipeline:
 
             candidates_evidence: dict[str, dict[str, Any]] = {}
 
-            for cid in cfg.candidate_ids:
+            for cid in ("A",):
                 self._emit_progress("testing", cid)
                 cand_start = time.monotonic()
                 cand_logs = logs_root / f"candidate_{cid}"
@@ -414,7 +361,7 @@ class VerificationPipeline:
                             regression_count = None
 
                         # 5. Execute hidden expected-behavior check (never expose hidden assertion details).
-                        if cfg.hidden_check_path is not None:
+                        if cfg.benchmark_mode and cfg.hidden_check_path is not None:
                             if cfg.hidden_check_path.exists():
                                 hidden_res = self._execute_tests(
                                     cfg=cfg,
@@ -432,7 +379,7 @@ class VerificationPipeline:
                                     hidden_outcome["failure_summary"] = "Hidden expected-behavior check failed"
                             else:
                                 hidden_outcome = _unverified_outcome("Hidden check fixture not found")
-                        else:
+                        elif cfg.benchmark_mode:
                             hidden_outcome = _unverified_outcome("Hidden expected-behavior check not configured")
 
                         # 6. Run SonarQube against exact candidate snapshot.
@@ -472,6 +419,8 @@ class VerificationPipeline:
                     "zero_new_high_severity_issues": sonar_res.new_high_severity_issues == 0,
                 }
 
+                if not cfg.benchmark_mode:
+                    del gates["hidden_behavior_passed"]
                 if not gates["original_reproducer_failed_as_expected"]:
                     rejection_reasons.append(
                         f"Original reproducer did not fail as expected ({orig_outcome['status']}/{orig_outcome['failure_kind']})"
@@ -484,7 +433,7 @@ class VerificationPipeline:
                     rejection_reasons.append(
                         f"Regression suite failed or incomplete (status={regression_outcome['status']}, regressions={regression_count})"
                     )
-                if patch_res.success and not gates["hidden_behavior_passed"]:
+                if cfg.benchmark_mode and patch_res.success and not gates["hidden_behavior_passed"]:
                     rejection_reasons.append(
                         f"Hidden expected-behavior check did not pass ({hidden_outcome['status']})"
                     )
@@ -551,8 +500,8 @@ class VerificationPipeline:
             }
 
             results_path = run_dir / "results.json"
-            results_path.write_text(json.dumps(results_doc, indent=2), encoding="utf-8")
-            self._emit_progress(terminal_status, judge_decision["selected_candidate"])
+            from backend.atomic import publish
+            publish(results_path, json.dumps(results_doc, indent=2))
             return results_doc
         finally:
             shutil.rmtree(base_snapshot, ignore_errors=True)

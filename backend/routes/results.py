@@ -84,7 +84,7 @@ def get_run_logs(run_id: str, request: Request) -> dict[str, Any]:
     diffs: dict[str, str] = {}
 
     if run_dir.is_dir():
-        for cid in ("A", "B"):
+        for cid in ("A",):
             diff_file = run_dir / f"{cid}.diff"
             content = _safe_read_text(diff_file, run_dir)
             if content is not None:
@@ -160,7 +160,7 @@ def get_metrics_summary(request: Request) -> dict[str, Any]:
         "median_execution_seconds": report["median_execution_seconds"],
         "p95_execution_seconds": report["p95_execution_seconds"],
         "peak_resource_usage": report["peak_resource_usage"],
-        "actual_additional_cost_inr": 0,
+        "actual_additional_cost_inr": None,
     }
 
 

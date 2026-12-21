@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.config import Settings, get_settings
@@ -25,7 +25,7 @@ from backend.services.verifier import PipelineConfig, VerificationPipeline
 def _required_artifacts_present(run_dir: Path) -> bool:
     return (
         (run_dir / "test_reproducer.py").is_file()
-        and ((run_dir / "A.diff").is_file() or (run_dir / "B.diff").is_file())
+        and (run_dir / "A.diff").is_file()
     )
 
 
@@ -185,7 +185,19 @@ class RunWorker:
                 if results_path.is_file():
                     try:
                         results_doc = json.loads(results_path.read_text(encoding="utf-8"))
-                        persist_results_to_db(session, run, results_doc, results_path)
+                        if not isinstance(results_doc, dict) or any(
+                            results_doc.get(k) != getattr(run, k) for k in ("run_id", "case_id", "base_sha", "seed")
+                        ) or results_doc.get("status") not in {"verified", "rejected", "error"}:
+                            raise ValueError("Mismatched recovery record")
+                        if results_doc["status"] == "verified":
+                            evidence = results_doc["candidates"]["A"]
+                            if (results_doc["judge_decision"]["selected_candidate"] != "A"
+                                    or evidence["verification_status"] != "verified"
+                                    or evidence["sonarqube_quality_gate_status"] != "OK"
+                                    or not evidence["gates"] or not all(evidence["gates"].values())):
+                                raise ValueError("Incomplete verification evidence")
+                        with session.begin_nested():
+                            persist_results_to_db(session, run, results_doc, results_path)
                         _record_event(
                             session,
                             self.event_logger,
@@ -197,7 +209,7 @@ class RunWorker:
                         )
                         recovered += 1
                         continue
-                    except (json.JSONDecodeError, OSError):
+                    except (ValueError, KeyError, TypeError, AttributeError, OSError):
                         pass
 
                 if run.attempt < self.settings.max_run_attempts:
@@ -241,7 +253,7 @@ class RunWorker:
         if self._thread is not None:
             self._thread.join(timeout=timeout)
 
-    def _claim_next_run_id(self) -> str | None:
+    def _claim_next_run_id(self, requested: str | None = None) -> str | None:
         with self._claim_lock, self.session_factory() as session:
             queued = (
                 session.execute(
@@ -253,13 +265,17 @@ class RunWorker:
                 .all()
             )
             for run in queued:
+                if requested and run.run_id != requested:
+                    continue
                 run_dir = self.settings.runs_dir / run.run_id
                 if not _required_artifacts_present(run_dir):
                     continue
-                run.status = "running"
-                run.attempt += 1
-                run.candidate = None
-                run.reason = None
+                claim = session.execute(update(Run).where(
+                    Run.id == run.id, Run.status == "queued"
+                ).values(status="running", attempt=Run.attempt + 1, candidate=None, reason=None))
+                if claim.rowcount != 1:
+                    session.rollback()
+                    return None
                 _record_event(
                     session,
                     self.event_logger,
@@ -272,9 +288,9 @@ class RunWorker:
                 return run.run_id
         return None
 
-    def process_one(self) -> str | None:
+    def process_one(self, requested: str | None = None) -> str | None:
         """Claim and execute a single ready queued run. Returns its run_id or None."""
-        run_id = self._claim_next_run_id()
+        run_id = self._claim_next_run_id(requested)
         if run_id is None:
             return None
         self.execute_run(run_id)
@@ -323,6 +339,7 @@ class RunWorker:
             allowed_source_paths=tuple(self.settings.allowed_source_paths),
             regression_target=self.settings.regression_target,
             pythonpath_subdir=self.settings.pythonpath_subdir or None,
+            benchmark_mode=self.settings.benchmark_mode,
             hidden_check_path=self.settings.dev_hidden_check_path,
             expected_failure_reason=self.settings.expected_failure_reason or None,
             use_git_archive=self.settings.use_git_archive,
@@ -340,6 +357,9 @@ class RunWorker:
                 base_url=self.settings.sonar_url,
                 token=self.settings.sonar_token,
                 scanner_image=self.settings.sonar_scanner_image,
+                organization=self.settings.sonar_organization,
+                base_key=self.settings.sonar_base_key,
+                candidate_key=self.settings.sonar_candidate_key,
                 project_prefix=self.settings.sonar_project_prefix,
                 timeout_seconds=self.settings.sonar_timeout_seconds,
                 poll_interval_seconds=self.settings.sonar_poll_interval_seconds,

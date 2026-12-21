@@ -199,17 +199,6 @@ class GitHubPublisher:
             if add_wt.returncode != 0:
                 raise RuntimeError(f"git worktree add failed: {add_wt.stderr.strip()}")
 
-            checkout = subprocess.run(
-                ["git", "checkout", "-B", branch_name],
-                cwd=str(tmp_worktree),
-                capture_output=True,
-                text=True,
-                timeout=15,
-                check=False,
-            )
-            if checkout.returncode != 0:
-                raise RuntimeError(f"git checkout -B failed: {checkout.stderr.strip()}")
-
             apply_proc = subprocess.run(
                 ["git", "apply", "--index", str(patch_path.resolve())],
                 cwd=str(tmp_worktree),
@@ -233,7 +222,7 @@ class GitHubPublisher:
                 raise RuntimeError(f"git commit failed: {commit.stderr.strip()}")
 
             push = subprocess.run(
-                ["git", "push", "origin", branch_name],
+                ["git", "push", "origin", f"HEAD:refs/heads/{branch_name}"],
                 cwd=str(tmp_worktree),
                 capture_output=True,
                 text=True,

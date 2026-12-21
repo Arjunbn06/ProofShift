@@ -18,6 +18,7 @@ treats an unavailable or failed scan as passing.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -65,6 +66,9 @@ class SonarConfig:
     base_url: str = "http://localhost:9000"
     token: str = ""
     scanner_image: str = "sonarsource/sonar-scanner-cli:latest"
+    organization: str = ""
+    base_key: str = ""
+    candidate_key: str = ""
     project_prefix: str = "proofshift"
     timeout_seconds: float = 180.0
     poll_interval_seconds: float = 2.0
@@ -136,7 +140,7 @@ def _run_docker_sonar_scanner(
         "-e",
         f"SONAR_HOST_URL={scanner_url}",
         "-e",
-        f"SONAR_TOKEN={config.token}",
+        "SONAR_TOKEN",
         "-v",
         f"{source_dir.resolve()}:/usr/src:ro",
         "-v",
@@ -149,6 +153,8 @@ def _run_docker_sonar_scanner(
         "-Dsonar.working.directory=/tmp/scannerwork",
         "-Dsonar.scm.disabled=true",
     ]
+    if config.organization:
+        cmd += [f"-Dsonar.organization={config.organization}"]
     # Redact token before writing to logs.
     redacted_cmd = [
         "SONAR_TOKEN=***" if tok.startswith("SONAR_TOKEN=") else tok for tok in cmd
@@ -161,6 +167,7 @@ def _run_docker_sonar_scanner(
     try:
         proc = subprocess.run(
             cmd,
+            env={**os.environ, "SONAR_TOKEN": config.token},
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -232,6 +239,11 @@ class SonarService:
             return False, "SONAR_TOKEN is not configured"
         client = self._client()
         try:
+            if self.config.base_url.rstrip("/") == "https://sonarcloud.io":
+                auth = client.get("/api/authentication/validate")
+                if auth.status_code == 200 and auth.json().get("valid") is True:
+                    return True, "SonarQube Cloud authenticated"
+                return False, "Cloud authentication could not be verified"
             resp = client.get("/api/system/status")
             if resp.status_code in (401, 403):
                 return False, f"SonarQube authentication failed (HTTP {resp.status_code})"
@@ -328,10 +340,14 @@ class SonarService:
                 if resp.status_code != 200:
                     return None, f"Issues endpoint returned HTTP {resp.status_code}"
                 payload = resp.json()
-                batch = payload.get("issues", [])
+                batch = payload.get("issues")
+                if not isinstance(batch, list):
+                    return None, "Missing issues in Sonar response"
                 issues.extend(i for i in batch if _is_high_severity(i))
-                total = int(payload.get("total", len(batch)))
-                if page * 100 >= total or not batch:
+                total = int(payload.get("total", payload.get("paging", {}).get("total", len(batch))))
+                if not batch and (page - 1) * 100 < total:
+                    return None, "Incomplete Sonar issue response"
+                if page * 100 >= total:
                     break
                 page += 1
         except httpx.HTTPError as exc:
@@ -378,6 +394,15 @@ class SonarService:
             suffix = f"{suffix}-{patch_hash[:8]}"
         project_key = _sanitize_key(f"{self.config.project_prefix}-{run_id}-{suffix}")
 
+        if self.config.organization or "sonarcloud.io" in self.config.base_url:
+            keys = (self.config.base_key, self.config.candidate_key)
+            if (self.config.base_url.rstrip("/") != "https://sonarcloud.io"
+                    or not self.config.organization or not all(keys) or keys[0] == keys[1]):
+                return SonarScanResult("UNVERIFIED", reason="Cloud needs organization and two distinct project keys")
+            if candidate_id and (not baseline_scan_id or baseline_project_key != keys[0]):
+                return SonarScanResult("UNVERIFIED", reason="Missing Cloud baseline")
+            project_key = keys[int(candidate_id is not None)]
+
         log_lines = [
             f"SonarQube scan project_key={project_key}",
             f"Source dir={source_dir}",
@@ -391,7 +416,7 @@ class SonarService:
             # Fail fast if SonarQube authentication is invalid instead of launching a slow container.
             try:
                 auth_resp = client.get("/api/authentication/validate")
-                if auth_resp.status_code in (401, 403):
+                if auth_resp.status_code != 200:
                     return self._finalize(
                         SonarScanResult(
                             quality_gate_status="UNVERIFIED",

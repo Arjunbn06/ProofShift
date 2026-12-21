@@ -87,8 +87,7 @@ def test_run_contract_schema_structure():
     ]
     assert schema["x-artifact-layout"]["agent_produced"] == [
         "A.diff",
-        "B.diff",
-        "test_reproducer.py",
+          "test_reproducer.py",
     ]
     defs = schema["$defs"]
     assert defs["RunRequest"]["required"] == ["case_id", "base_sha", "seed"]

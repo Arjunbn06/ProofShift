@@ -33,6 +33,6 @@ export interface Verification {
   regressionPassed: boolean;
   evidenceTestPassed: boolean;
   hiddenTestsPassed: boolean;
-  qualityGatePassed: boolean;
+  localPolicyPassed: boolean;
   accepted: boolean;
 }

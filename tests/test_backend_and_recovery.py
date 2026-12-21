@@ -51,6 +51,7 @@ def _make_settings(tmp_path: Path, *, execution_mode: str = "trusted_host") -> S
         dev_hidden_check_path=DEV_BENCH / "hidden_checks" / "test_dev_hidden.py",
         expected_failure_reason="AssertionError",
         execution_mode=execution_mode,
+        benchmark_mode=True, enable_dev_stub_agent=True,
         worker_enabled=False,
         github_publish_enabled=False,
     )
@@ -89,7 +90,7 @@ def test_post_runs_idempotency_and_core_contract(tmp_path: Path):
         assert client.get("/runs/R99").status_code == 404
 
 
-def test_end_to_end_stub_pipeline_verifies_a_rejects_b_and_dry_runs_pr(tmp_path: Path):
+def test_end_to_end_stub_pipeline_verifies_a_and_dry_runs_pr(tmp_path: Path):
     settings = _make_settings(tmp_path, execution_mode="trusted_host")
     app = create_app(settings, sonar_service=_StubSonarOK())
     with TestClient(app) as client:
@@ -115,19 +116,16 @@ def test_end_to_end_stub_pipeline_verifies_a_rejects_b_and_dry_runs_pr(tmp_path:
         assert results["candidates"]["A"]["regression_count"] == 0
         assert results["candidates"]["A"]["sonarqube_quality_gate_status"] == "OK"
 
-        assert results["candidates"]["B"]["verification_status"] == "rejected"
-        assert results["candidates"]["B"]["regression_count"] == 1
-        assert "regression" in (results["candidates"]["B"]["rejection_reason"] or "").lower()
 
         # Verify hidden check raw log is NOT leaked via /logs endpoint.
         logs = client.get(f"/runs/{run_id}/logs").json()
         assert all("hidden" not in k.lower() for k in logs["logs"].keys())
-        assert "A" in logs["diffs"] and "B" in logs["diffs"]
+        assert set(logs["diffs"]) == {"A"}
 
         summary = client.get("/metrics/summary").json()
         assert summary["total_runs"] == 1
         assert summary["verified_fixes"] == 1
-        assert summary["actual_additional_cost_inr"] == 0
+        assert summary["actual_additional_cost_inr"] is None
 
         report = client.get("/reports/morning").json()
         assert report["verified_repairs"] == 1
@@ -195,7 +193,8 @@ def test_restart_recovery_preserves_completed_results_and_requeues_in_flight(tmp
         "seed": 1,
         "status": "verified",
         "terminal_reason": "Recovered evidence",
-        "candidates": {},
+        "candidates": {"A": {"verification_status": "verified", "sonarqube_quality_gate_status": "OK",
+                              "gates": {"sonar_quality_gate_passed": True}}},
         "judge_decision": {"selected_candidate": "A", "reason": "ok", "decided_by": "test"},
     }
     (r1_dir / "results.json").write_text(json.dumps(saved_results), encoding="utf-8")
@@ -209,34 +208,8 @@ def test_restart_recovery_preserves_completed_results_and_requeues_in_flight(tmp
         assert session.execute(select(Run).where(Run.run_id == "R03")).scalar_one().status == "error"
 
 
-def test_judge_tie_breaker_rules():
-    base = {"verification_status": "verified", "changed_lines": 5, "execution_duration_seconds": 10.0}
-    # Fewer changed lines wins
-    d1 = evaluate_judge_decision(
-        {
-            "A": {**base, "changed_lines": 6, "execution_duration_seconds": 1.0},
-            "B": {**base, "changed_lines": 3, "execution_duration_seconds": 9.0},
-        }
-    )
-    assert d1["selected_candidate"] == "B" and d1["tie_breaker"] == "fewer_changed_lines"
-
-    # Equal changed lines -> faster wins
-    d2 = evaluate_judge_decision(
-        {
-            "A": {**base, "changed_lines": 4, "execution_duration_seconds": 8.0},
-            "B": {**base, "changed_lines": 4, "execution_duration_seconds": 3.0},
-        }
-    )
-    assert d2["selected_candidate"] == "B" and d2["tie_breaker"] == "lower_execution_time"
-
-    # Neither passes -> abstain
-    d3 = evaluate_judge_decision(
-        {
-            "A": {**base, "verification_status": "rejected"},
-            "B": {**base, "verification_status": "rejected"},
-        }
-    )
-    assert d3["selected_candidate"] is None and d3["tie_breaker"] == "abstain"
+def test_judge_ignores_unrecognized_candidates():
+    assert evaluate_judge_decision({"other": {"verification_status": "verified"}})["selected_candidate"] is None
 
 
 def test_correct_control_remains_untouched_and_rejected(tmp_path: Path):
@@ -254,14 +227,13 @@ def test_correct_control_remains_untouched_and_rejected(tmp_path: Path):
         assert results["status"] == "rejected"
         assert results["judge_decision"]["selected_candidate"] is None
         assert results["candidates"]["A"]["gates"]["original_reproducer_failed_as_expected"] is False
-        assert results["candidates"]["B"]["gates"]["original_reproducer_failed_as_expected"] is False
         with app.state.session_factory() as s:
             assert s.execute(select(PullRequest)).all() == []
 
 
 @pytest.mark.docker_integration
 def test_live_docker_end_to_end_stub_run(tmp_path: Path):
-    """LIVE Docker E2E test executing candidate A & B inside fresh proofshift-runner containers."""
+    """LIVE Docker E2E test executing candidate A inside fresh proofshift-runner containers."""
     settings = _make_settings(tmp_path, execution_mode="docker")
     app = create_app(settings, sonar_service=_StubSonarOK())
     with TestClient(app) as client:
@@ -273,5 +245,3 @@ def test_live_docker_end_to_end_stub_run(tmp_path: Path):
         assert results["status"] == "verified"
         assert results["judge_decision"]["selected_candidate"] == "A"
         assert results["candidates"]["A"]["verification_status"] == "verified"
-        assert results["candidates"]["B"]["verification_status"] == "rejected"
-        assert results["candidates"]["B"]["regression_count"] == 1

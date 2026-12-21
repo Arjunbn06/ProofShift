@@ -42,10 +42,10 @@ export const image='python@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec28
 export function run(source:string,suite:string,policy='',timeout=12000){
   const name='proofshift-'+randomUUID()
   return new Promise<{kind:string,code:number,output:string}>(resolve=>{
-    const child=execFile('docker',['run','--init','--rm','--pull=never','--name',name,'-i','--network=none','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--memory=96m','--cpus=0.5','--pids-limit=16','--user=65534:65534','--tmpfs=/job:rw,noexec,nosuid,size=4m,mode=1777','-w','/job',image,'timeout','-s','KILL','6','python','-IB','-c',bootstrap],{timeout,killSignal:'SIGKILL',maxBuffer:65536},(err,out,stderr)=>{
+    const child=execFile('/Applications/Docker.app/Contents/Resources/bin/docker',['run','--init','--rm','--pull=never','--name',name,'-i','--network=none','--read-only','--cap-drop=ALL','--security-opt=no-new-privileges','--memory=96m','--cpus=0.5','--pids-limit=16','--user=65534:65534','--tmpfs=/job:rw,noexec,nosuid,size=4m,mode=1777','-w','/job',image,'timeout','-s','KILL','6','python','-IB','-c',bootstrap],{timeout,killSignal:'SIGKILL',maxBuffer:65536},(err,out,stderr)=>{
       const code=err?Number(err.code)||-1:0
       const output=(stderr+'\n'+out).slice(0,8192)
-      if(err && code!==1) spawnSync('docker',['rm','-f',name],{timeout:10000,killSignal:'SIGKILL'})
+      if(err && code!==1) spawnSync('/Applications/Docker.app/Contents/Resources/bin/docker',['rm','-f',name],{timeout:10000,killSignal:'SIGKILL'})
       const count=suite.match(/    def test_case_/g)?.length
       const kind=err?.killed||[137,143,124].includes(code)?'timeout':
         code!==0&&code!==1?'execution_error':

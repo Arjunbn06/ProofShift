@@ -119,7 +119,7 @@ def generate_morning_report(
         "interruptions": interruptions,
         "pull_requests": pr_links,
         "evidence_references": evidence_refs,
-        "actual_additional_cost_inr": 0,
+        "actual_additional_cost_inr": None,
     }
 
     if output_path is not None:

@@ -1,10 +1,8 @@
+import { cleanJSON } from "./json-clean";
 import type { BugTask } from "./types";
 
 export function parseBugTask(raw: string): BugTask {
-  const cleaned = raw
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "");
+  const cleaned = cleanJSON(raw);
 
   const data = JSON.parse(cleaned);
 

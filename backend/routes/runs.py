@@ -182,7 +182,7 @@ def get_run(run_id: str, request: Request) -> RunStatusResponse:
 def stage_stub_artifacts_endpoint(run_id: str, request: Request) -> dict[str, Any]:
     """DEVELOPMENT STUB ONLY: Copy development benchmark artifacts into `runs/{run_id}/`."""
     settings = request.app.state.settings
-    if not settings.enable_dev_stub_agent:
+    if not (settings.benchmark_mode and settings.enable_dev_stub_agent):
         raise HTTPException(status_code=403, detail="Development stub endpoint is disabled")
 
     session_factory = request.app.state.session_factory

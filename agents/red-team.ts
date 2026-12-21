@@ -1,3 +1,4 @@
+import { cleanJSON } from "../contracts/json-clean";
 import { readFile } from "node:fs/promises";
 import { askLLM } from "../integrations/ollama";
 import type { BugTask } from "../contracts/types";
@@ -52,10 +53,7 @@ Return only JSON with these fields:
     })
   );
 
-  const cleaned = raw
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "");
+  const cleaned = cleanJSON(raw);
 
   const result = JSON.parse(cleaned);
 

@@ -7,7 +7,7 @@ async function main() {
   );
 
   console.log("\nLLM RESPONSE:\n");
-  console.log(result);
+  console.log(JSON.stringify(result));
 }
 
 main().catch(error => {

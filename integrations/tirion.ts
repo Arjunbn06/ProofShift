@@ -1,62 +1,42 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-const execute = promisify(execFile);
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import {lstat, readFile, mkdir, writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
 
 export interface TirionResult {
-  session_id: string;
-  outcome: {
-    status: string;
-  };
-  exit_code: number;
-  final_text: string;
-  model_steps: number;
-  tools: {
-    calls: number;
-    successes: number;
-    errors: number;
-    denials: number;
-  };
+  session_id:string
+  outcome:{status:string}
+  exit_code:number
+  model_steps:number
+  tools:{calls:number; successes:number; errors:number; denials:number}
 }
 
-export async function runTirion(
-  prompt: string,
-  workspace: string = process.cwd()
-): Promise<TirionResult> {
+export function verifyBuild(r:TirionResult){
+  if(r.exit_code!==0 || r.outcome?.status!=='completed' || !r.session_id ||
+     !(r.model_steps>0 && r.tools?.calls>0 && r.tools.successes>0) ||
+     r.tools.errors!==0 || r.tools.denials!==0) throw Error('Unverified Tirion build')
+}
 
-  const { stdout } = await execute(
-    "tirion",
-    [
-      "--mode", "ask",
-      "--prompt-permission-mode", "fail-on-ask",
-      "--max-model-requests", "3",
-      "--timeout", "180",
-      "--format", "result-json",
-      "--prompt", prompt
-    ],
-    {
-      cwd: workspace,
-      env: {
-        ...process.env,
-        TIRION_BUILD_PROVIDER_PROFILE: "ollama",
-        TIRION_BUILD_BASE_MODEL: "qwen2.5-coder:3b"
-      },
-      timeout: 210000,
-      maxBuffer: 10 * 1024 * 1024
-    }
-  );
-
-  const result = JSON.parse(stdout) as TirionResult;
-
-  if (
-    result.exit_code !== 0 ||
-    result.outcome?.status !== "completed" ||
-    typeof result.final_text !== "string" ||
-    typeof result.session_id !== "string" ||
-    result.model_steps < 1
-  ) {
-    throw new Error("Tirion execution failed");
+export async function runTirion(prompt:string, cwd:string){
+  const model='openrouter/free'
+  const path=join(cwd,'candidate.py')
+  if(await lstat(path).catch(()=>null)) throw Error('Output already exists')
+  const env={
+    ...process.env,
+    TIRION_BUILD_PROVIDER_PROFILE:'openrouter',
+    TIRION_BUILD_BASE_MODEL:model
   }
-
-  return result;
+  const {stdout}=await promisify(execFile)('tirion',[
+    '--mode','build',
+    '--access','workspace','--allow-tool','*write_file*','--shell-sandbox','required',
+    '--prompt-permission-mode','fail-on-ask','--timeout','180','--max-model-requests','6',
+    '--format','result-json','--prompt',prompt
+  ],{cwd,env,timeout:205000,maxBuffer:1048576}).catch(e=>{
+    throw Error('Tirion process failed ('+e.code+'): '+String(e.stderr||'').slice(-1100))
+  })
+  const r:TirionResult=JSON.parse(stdout)
+  verifyBuild(r)
+  const file=await lstat(path)
+  if(!file.isFile() || file.nlink!==1 || !file.size || file.size>16000) throw Error('Invalid build output')
+  return {source:await readFile(path,'utf8'),provider:'tirion-build',model,session:r.session_id,tools:r.tools}
 }

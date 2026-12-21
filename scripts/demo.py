@@ -68,6 +68,7 @@ def main() -> int:
         dev_hidden_check_path=dev_bench / "hidden_checks" / "test_dev_hidden.py",
         expected_failure_reason="AssertionError",
         execution_mode=mode,
+        benchmark_mode=True, enable_dev_stub_agent=True,
         worker_enabled=False,
         sonar_enabled=sonar_enabled,
         sonar_url=env_settings.sonar_url,

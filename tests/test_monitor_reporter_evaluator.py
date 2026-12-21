@@ -61,7 +61,7 @@ def test_morning_report_metrics_and_percentiles(tmp_path: Path):
     assert report["peak_resource_usage"]["cpu_percent"] == 72.5
     assert report["autonomous_execution_duration_seconds"] == 3900.0
     assert report["interruptions"] == 1
-    assert report["actual_additional_cost_inr"] == 0
+    assert report["actual_additional_cost_inr"] is None
     assert out_path.exists() and json.loads(out_path.read_text(encoding="utf-8"))["verified_repairs"] == 1
 
 

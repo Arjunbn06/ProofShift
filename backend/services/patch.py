@@ -7,8 +7,7 @@ Requirements enforced:
 - Rejects absolute paths, Windows drive letters, path traversal (`..`), NUL bytes,
   git binary/submodule/symlink mode changes, and `/dev/null` escapes outside allowlist.
 - Resolves and validates requested `base_sha` when creating snapshots from a Git repo.
-- Creates an independent temporary source snapshot for each candidate so candidate A
-  can never affect candidate B and the original repository is never mutated.
+- Creates an independent temporary source snapshot so the original repository is never mutated.
 - Validates patches with `git apply --check` before applying with `git apply`.
 - Records added lines, removed lines, total changed lines, modified files, SHA-256 hash,
   and persists both the original diff and normalized applied diff.
