@@ -1,0 +1,10 @@
+--- a/src/pricing/calculator.py
++++ b/src/pricing/calculator.py
+@@ -71,6 +71,5 @@
+ 
+     subtotal = _round_money(price * quantity)
+     discounted = _to_decimal(apply_percentage_discount(float(subtotal), discount_percent))
+-    # INTENTIONAL BUG: tax is calculated on the undiscounted subtotal instead of discounted.
+-    tax = _round_money(subtotal * rate)
++    tax = _round_money(discounted * rate)
+     return float(_round_money(discounted + tax))

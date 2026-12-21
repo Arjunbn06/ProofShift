@@ -1,0 +1,9 @@
+[project]
+name = "proofshift-dev-pricing"
+version = "0.1.0"
+description = "Development-only fixture for ProofShift platform verification. NEVER include in final scored benchmark."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

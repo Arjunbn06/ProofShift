@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://proofshift.local/contracts/results.json",
+  "title": "ProofShift Verification Results Contract",
+  "description": "Schema for platform-generated runs/{run_id}/results.json containing comparable, immutable verification evidence for candidates A and B. Missing checks are never treated as passing checks.",
+  "type": "object",
+  "x-contract-version": "1.0.0",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "case_id",
+    "base_sha",
+    "seed",
+    "status",
+    "candidates"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "case_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "base_sha": {
+      "type": "string",
+      "minLength": 4
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "status": {
+      "type": "string",
+      "enum": ["verified", "rejected", "error"]
+    },
+    "terminal_reason": {
+      "type": ["string", "null"],
+      "description": "PROPOSED EXTENSION: Human-readable reason for the terminal run status."
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "PROPOSED EXTENSION: ISO-8601 UTC timestamp when results.json was finalized."
+    },
+    "candidates": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "A": { "$ref": "#/$defs/CandidateEvidence" },
+        "B": { "$ref": "#/$defs/CandidateEvidence" }
+      }
+    },
+    "judge_decision": {
+      "$ref": "#/$defs/JudgeDecision",
+      "description": "PROPOSED EXTENSION: Final selection recorded after evaluating candidate evidence."
+    }
+  },
+  "$defs": {
+    "TestStatus": {
+      "type": "string",
+      "enum": [
+        "passed",
+        "failed",
+        "error",
+        "timeout",
+        "no_tests_collected",
+        "unverified",
+        "not_run"
+      ]
+    },
+    "SonarGateStatus": {
+      "type": "string",
+      "enum": [
+        "OK",
+        "ERROR",
+        "WARN",
+        "UNVERIFIED",
+        "NOT_RUN"
+      ],
+      "description": "Only OK satisfies the SonarQube verification gate. WARN, ERROR, UNVERIFIED, and NOT_RUN do not pass."
+    },
+    "VerificationStatus": {
+      "type": "string",
+      "enum": [
+        "verified",
+        "rejected",
+        "error"
+      ]
+    },
+    "TestOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "exit_code",
+        "passed",
+        "failed",
+        "skipped",
+        "errored",
+        "collected",
+        "duration_seconds"
+      ],
+      "properties": {
+        "status": { "$ref": "#/$defs/TestStatus" },
+        "exit_code": { "type": ["integer", "null"] },
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "skipped": { "type": "integer", "minimum": 0 },
+        "errored": { "type": "integer", "minimum": 0 },
+        "collected": { "type": "integer", "minimum": 0 },
+        "duration_seconds": { "type": "number", "minimum": 0 },
+        "failure_kind": {
+          "type": ["string", "null"],
+          "enum": ["assertion", "infrastructure", "collection", "timeout", "none", null]
+        },
+        "failure_summary": { "type": ["string", "null"] },
+        "junit_xml_path": { "type": ["string", "null"] }
+      }
+    },
+    "SonarQubeEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "quality_gate_status",
+        "scan_id",
+        "new_high_severity_issues"
+      ],
+      "properties": {
+        "quality_gate_status": { "$ref": "#/$defs/SonarGateStatus" },
+        "scan_id": { "type": ["string", "null"] },
+        "analysis_id": { "type": ["string", "null"] },
+        "project_key": { "type": ["string", "null"] },
+        "new_high_severity_issues": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Count of newly introduced high-severity (BLOCKER/CRITICAL/HIGH) issues relative to the baseline revision. Null when unverified."
+        },
+        "baseline_scan_id": { "type": ["string", "null"] },
+        "reason": { "type": ["string", "null"] }
+      }
+    },
+    "LogPaths": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "original_reproducer_log": { "type": ["string", "null"] },
+        "patched_reproducer_log": { "type": ["string", "null"] },
+        "regression_log": { "type": ["string", "null"] },
+        "hidden_test_log": { "type": ["string", "null"] },
+        "patch_apply_log": { "type": ["string", "null"] },
+        "sonar_log": { "type": ["string", "null"] },
+        "applied_diff_path": { "type": ["string", "null"] },
+        "original_diff_path": { "type": ["string", "null"] }
+      }
+    },
+    "VerificationGates": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "PROPOSED EXTENSION: Explicit boolean breakdown of each mandatory verification gate. Every gate must be true for verification_status to be verified.",
+      "properties": {
+        "original_reproducer_failed_as_expected": { "type": "boolean" },
+        "patched_reproducer_passed": { "type": "boolean" },
+        "hidden_behavior_passed": { "type": "boolean" },
+        "zero_regressions": { "type": "boolean" },
+        "authorized_files_only": { "type": "boolean" },
+        "within_execution_limits": { "type": "boolean" },
+        "sonar_quality_gate_passed": { "type": "boolean" },
+        "zero_new_high_severity_issues": { "type": "boolean" }
+      }
+    },
+    "CandidateEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate_id",
+        "original_test_outcome",
+        "patched_test_outcome",
+        "expected_failure_reason",
+        "regression_count",
+        "hidden_test_outcome",
+        "sonarqube_quality_gate_status",
+        "sonarqube_scan_id",
+        "new_high_severity_issues",
+        "changed_lines",
+        "execution_duration_seconds",
+        "log_paths",
+        "verification_status",
+        "rejection_reason"
+      ],
+      "properties": {
+        "candidate_id": {
+          "type": "string",
+          "enum": ["A", "B"],
+          "description": "Candidate identifier."
+        },
+        "original_test_outcome": {
+          "$ref": "#/$defs/TestOutcome",
+          "description": "Outcome of running test_reproducer.py against the unmodified base revision."
+        },
+        "patched_test_outcome": {
+          "$ref": "#/$defs/TestOutcome",
+          "description": "Outcome of running the identical test_reproducer.py after applying the candidate patch."
+        },
+        "expected_failure_reason": {
+          "type": ["string", "null"],
+          "description": "Expected failure reason verified against the original reproducer run."
+        },
+        "regression_count": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Number of newly failing tests in the regression suite. Null when the regression suite did not execute cleanly."
+        },
+        "regression_test_outcome": {
+          "$ref": "#/$defs/TestOutcome",
+          "description": "PROPOSED EXTENSION: Full structured outcome for the regression test suite."
+        },
+        "hidden_test_outcome": {
+          "$ref": "#/$defs/TestOutcome",
+          "description": "Outcome of running hidden expected-behavior checks. Never includes hidden answer details or source assertions."
+        },
+        "sonarqube_quality_gate_status": {
+          "$ref": "#/$defs/SonarGateStatus",
+          "description": "SonarQube quality gate status for this candidate revision."
+        },
+        "sonarqube_scan_id": {
+          "type": ["string", "null"],
+          "description": "Unique SonarQube scan/analysis ID associated with this candidate revision."
+        },
+        "new_high_severity_issues": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Count of newly introduced high-severity issues relative to base revision. Null if unverified."
+        },
+        "sonarqube": {
+          "$ref": "#/$defs/SonarQubeEvidence",
+          "description": "PROPOSED EXTENSION: Detailed SonarQube evidence object."
+        },
+        "changed_lines": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total added + removed lines in the validated candidate diff."
+        },
+        "modified_files": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "PROPOSED EXTENSION: Relative paths modified by the candidate patch."
+        },
+        "execution_duration_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Total wall-clock verification duration in seconds for this candidate."
+        },
+        "log_paths": {
+          "$ref": "#/$defs/LogPaths",
+          "description": "Paths to raw logs and diff artifacts relative to the runs directory."
+        },
+        "verification_status": {
+          "$ref": "#/$defs/VerificationStatus",
+          "description": "Candidate-level verification result."
+        },
+        "rejection_reason": {
+          "type": ["string", "null"],
+          "description": "Explicit reason for rejection or error; null when verified."
+        },
+        "gates": {
+          "$ref": "#/$defs/VerificationGates",
+          "description": "PROPOSED EXTENSION: Per-gate verification booleans."
+        },
+        "patch_sha256": {
+          "type": ["string", "null"],
+          "description": "PROPOSED EXTENSION: SHA-256 digest of the exact validated patch used to prevent drift prior to PR publishing."
+        }
+      }
+    },
+    "JudgeDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selected_candidate", "reason", "decided_by"],
+      "properties": {
+        "selected_candidate": {
+          "type": ["string", "null"],
+          "enum": ["A", "B", null]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "decided_by": {
+          "type": "string",
+          "description": "Identifies the decision maker (e.g., judge_agent or dev_stub_judge)."
+        },
+        "tie_breaker": {
+          "type": ["string", "null"],
+          "enum": ["only_passing", "fewer_changed_lines", "lower_execution_time", "exact_tie_prefer_A", "abstain", null]
+        }
+      }
+    }
+  }
+}
