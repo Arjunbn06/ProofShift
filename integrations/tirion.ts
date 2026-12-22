@@ -26,8 +26,10 @@ export async function runTirion(prompt:string, cwd:string){
   const model='openrouter/free'
   const path=join(cwd,'candidate.py')
   if(await lstat(path).catch(()=>null)) throw Error('Output already exists')
+  const privateTmp=join(cwd,'.tirion-tmp')
+  await mkdir(privateTmp,{mode:0o700})
   const env={
-    HOME:process.env.HOME, PATH:process.env.PATH, TMPDIR:process.env.TMPDIR,
+    HOME:process.env.HOME, PATH:process.env.PATH, TMPDIR:privateTmp,
     OPENROUTER_API_KEY:process.env.OPENROUTER_API_KEY,
     TIRION_BUILD_PROVIDER_PROFILE:'openrouter',
     TIRION_BUILD_BASE_MODEL:model
