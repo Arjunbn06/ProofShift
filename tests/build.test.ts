@@ -13,6 +13,8 @@ vi.mock('node:child_process',async original=>{
     fake.path=opts.cwd
     const write=async()=>{
       expect(args).toContain('fail-on-ask')
+      expect(args[args.indexOf('--allow-tool')+1]).toBe('*write_file*')
+      expect(args[args.indexOf('--prompt')+1]).toContain('"then_run":null')
       const provider=process.env.PROOFSHIFT_PROVIDER ?? 'groq'
       expect(opts.env.TIRION_BUILD_PROVIDER_PROFILE).toBe(provider)
       expect(opts.env.TIRION_BUILD_BASE_MODEL).toBe(
