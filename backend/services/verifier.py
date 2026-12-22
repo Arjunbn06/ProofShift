@@ -47,7 +47,8 @@ def _copy_coverage(logs, workspace):
     if not xml.is_file() or xml.is_symlink():
         raise ValueError("Missing generated coverage evidence")
     if xml.stat().st_size > 0:
-        text = xml.read_text().replace("<source>/workspace/", "<source>")
+        text = xml.read_text().replace("<source>/workspace</source>", "<source>.</source>")
+        text = text.replace("<source>/workspace/", "<source>")
         publish(workspace / "coverage.xml", text, root=workspace)
     else:
         raise ValueError("Empty generated coverage evidence")

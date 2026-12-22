@@ -206,10 +206,28 @@ def test_live_dev_benchmark_buggy_and_correct_in_sandbox(tmp_path: Path):
             target_path="tests",
             pythonpath_subdir="src",
             label="live_correct_reg",
+            measure_coverage=True,
         )
     )
     assert correct_reg.status == "passed"
     assert correct_reg.passed == 7
+
+    from shutil import copytree
+    from xml.etree import ElementTree
+    from backend.services.verifier import _copy_coverage
+
+    snapshot = tmp_path / "scanner-input"
+    copytree(CORRECT_DIR, snapshot)
+    _copy_coverage(tmp_path / "out_correct_reg", snapshot)
+    report = ElementTree.parse(snapshot / "coverage.xml")
+    assert int(report.getroot().attrib["branches-valid"]) > 0
+    source_roots = [source.text for source in report.findall("./sources/source")]
+    assert all(root and not Path(root).is_absolute() for root in source_roots)
+    calculator = report.find(".//class[@name='calculator.py']")
+    assert calculator is not None
+    assert any((snapshot / root / calculator.attrib["filename"]).is_file()
+               for root in source_roots)
+    assert int(calculator.find("./lines/line").attrib["hits"]) > 0
     assert _list_sandbox_containers() == []
 
 

@@ -73,13 +73,20 @@ def plan():
         yield from tasks(module, Path(f"backend/services/{module}.py").read_text())
 
 
+def _docker_executable():
+    for path in (Path("/usr/bin/docker"), Path("/usr/local/bin/docker")):
+        if path.is_file():
+            return str(path)
+    raise FileNotFoundError("Install Docker at /usr/bin/docker or /usr/local/bin/docker")
+
+
 def execute(task):
     module = task["module"]
     if module not in SUITES:
         raise ValueError("Unknown module")
     with tempfile.TemporaryDirectory() as folder:
         workspace = Path(folder)/"workspace"
-        for path in subprocess.check_output(["git","ls-files","-z","contracts","backend","tests","benchmark/development","scripts"],text=True).split("\0"):
+        for path in subprocess.check_output(["/usr/bin/git","ls-files","-z","contracts","backend","tests","benchmark/development","scripts"],text=True).split("\0"):
             if not path or not path.endswith((".py",".toml",".diff",".json")):
                 continue
             if Path(path).is_symlink() or not Path(path).resolve().is_relative_to(Path.cwd()):
@@ -96,7 +103,7 @@ def execute(task):
             file.write_text("\n".join(lines)+"\n")
         result=run_pytest_in_sandbox(SandboxRunConfig(workspace_dir=workspace,
             output_dir=Path(folder)/"evidence",target_path="tests/"+SUITES[module],
-            pythonpath_subdir=".",label="mutation"))
+            pythonpath_subdir=".", label="mutation", docker_binary=_docker_executable()))
         return dict(status=result.status,kind=result.failure_kind,passed=result.passed,
                     failed=result.failed,collected=result.collected,seconds=result.duration_seconds)
 

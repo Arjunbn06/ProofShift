@@ -2,19 +2,31 @@ import {createEventWorkflow,workflowEvent} from '@future-agi/omega-core'
 import {appendFileSync,existsSync,mkdirSync,renameSync,writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {performance} from 'node:perf_hooks'
 import {askLLM} from '../integrations/ollama'
 
 type Task={id:string,module:string,line:number,before:string,after:string,suite:string}
-const options={encoding:'utf8' as const,timeout:120000,maxBuffer:8000000}
+const python = fileURLToPath(new URL('../.venv/bin/python', import.meta.url))
+const options = {
+  encoding: 'utf8' as const,
+  timeout: 120000,
+  maxBuffer: 8000000,
+  env: {
+    PATH: '/usr/bin:/bin',
+    HOME: process.env.HOME,
+    DOCKER_HOST: process.env.DOCKER_HOST,
+    DOCKER_CONTEXT: process.env.DOCKER_CONTEXT,
+  },
+}
 const head=execFileSync('/usr/bin/git',['rev-parse','HEAD'],options).trim()
 const root=join('logs','audit-'+head)
 mkdirSync(root,{recursive:true})
-const tasks:Task[]=JSON.parse(execFileSync('.venv/bin/python',['-m','scripts.mutation_queue','plan'],options))
+const tasks:Task[]=JSON.parse(execFileSync(python,['-m','scripts.mutation_queue','plan'],options))
 const started=performance.now()
 const log=(event:string,details:object)=>appendFileSync(join(root,'events.jsonl'),
   JSON.stringify({timestamp:new Date().toISOString(),event,...details})+'\n',{flush:true})
-const run=(payload:object)=>JSON.parse(execFileSync('.venv/bin/python',['-m','scripts.mutation_queue','execute'],
+const run=(payload:object)=>JSON.parse(execFileSync(python,['-m','scripts.mutation_queue','execute'],
   {...options,input:JSON.stringify(payload)}))
 const baselines=new Map<string,number>()
 const limit=Number(process.env.PROOFSHIFT_AUDIT_SECONDS??21600)

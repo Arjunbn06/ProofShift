@@ -430,7 +430,7 @@ def build_docker_run_command(
     cmd.extend(["-v", _format_mount_spec(reports, "/reports", "rw")])
     if config.measure_coverage:
         cmd.extend(["-e", "COVERAGE_FILE=/tmp/.coverage"])
-        pytest_cmd.extend([f"--cov={pythonpath_val}", "--cov-config=/dev/null",
+        pytest_cmd.extend([f"--cov={pythonpath_val}", "--cov-config=/dev/null", "--cov-branch",
                            "--cov-report=xml:/reports/coverage.xml"])
     cmd.append(config.image)
     cmd.extend(pytest_cmd)

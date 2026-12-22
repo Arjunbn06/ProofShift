@@ -28,3 +28,21 @@ it('refuses a zero-test baseline',async()=>{
   await expect(import('../orchestration/audit')).rejects.toThrow('Baseline failed')
   expect(renameSync).not.toHaveBeenCalled()
 })
+
+it('uses fixed executable paths and drops inherited command search paths and secrets', async () => {
+  vi.stubEnv('PATH', '/tmp/untrusted')
+  vi.stubEnv('PYTHONPATH', '/tmp/untrusted')
+  vi.stubEnv('SONAR_TOKEN', 'test-secret')
+  setup()
+  vi.mocked(existsSync).mockReturnValueOnce(true)
+  vi.mocked(askLLM).mockResolvedValue('Check boundary')
+  await import('../orchestration/audit')
+  const calls = vi.mocked(execFileSync).mock.calls
+  expect(calls[0]?.[0]).toBe('/usr/bin/git')
+  expect(calls[1]?.[0]).toMatch(/^\/.+\/\.venv\/bin\/python$/)
+  for (const [, , options] of calls) {
+    expect(options?.env?.PATH).toBe('/usr/bin:/bin')
+    expect(options?.env).not.toHaveProperty('PYTHONPATH')
+    expect(options?.env).not.toHaveProperty('SONAR_TOKEN')
+  }
+})
