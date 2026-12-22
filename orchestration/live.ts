@@ -75,7 +75,11 @@ const steps=[
         s.build=await blue(input,!local && !fallback)
       }catch(error){
         s.tirionFailure=error instanceof Error?error.message:'Tirion failed'
-        s.feedback='Previous build failed. Use only the requested write_file tool and its complete schema.'
+        if(s.tirionFailure==='Tirion provider rate limited'||s.tirionFailure==='Tirion provider authentication failed'){
+          s.stop=s.tirionFailure
+          return
+        }
+        s.feedback='Previous build failed. Use only write_file with then_run set to JSON null.'
         continue
       }
       const verdict=python('check',s.build.source)

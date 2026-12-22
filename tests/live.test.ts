@@ -94,3 +94,12 @@ it('resumes the last allowed attempt without fallback or publication',async()=>{
   expect(state).toMatchObject({attempts:3,next:5,stop:expect.stringContaining('budget exhausted')})
   expect(actions).not.toContain('patch')
 })
+
+it.each(['Tirion provider rate limited','Tirion provider authentication failed'])('parks immediately on %s',async reason=>{
+  const {state,actions}=setup(3)
+  vi.mocked(blue).mockRejectedValue(Error(reason))
+  await import('../orchestration/live')
+  expect(blue).toHaveBeenCalledOnce()
+  expect(state).toMatchObject({next:5,attempts:1,stop:reason})
+  expect(actions).not.toContain('patch')
+})

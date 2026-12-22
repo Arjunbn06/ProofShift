@@ -261,7 +261,7 @@ def overnight(args):
                 except Exception as exc:
                     row.update(status="parked", reason=type(exc).__name__, checkpoint=str(folder))
                 finally:
-                    if str(row.get("status","")).startswith(("Repair budget", "Unconfirmed probe", "Invalid model")):
+                    if str(row.get("status","")).startswith(("Repair budget", "Unconfirmed probe", "Invalid model", "Tirion provider")):
                         row.update(reason=row["status"],status="parked")
                     logger.log_event(stage="target_finished",outcome=row.get("status","unknown"),
                                      case_id=batch_id,run_id=row.get("run_id"),details={"target":row["target"]})
