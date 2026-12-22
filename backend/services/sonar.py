@@ -153,6 +153,8 @@ def _run_docker_sonar_scanner(
         "-Dsonar.working.directory=/tmp/scannerwork",
         "-Dsonar.scm.disabled=true",
     ]
+    if config.organization and (source_dir / "coverage.xml").is_file() and not (source_dir / "coverage.xml").is_symlink():
+        cmd.append("-Dsonar.python.coverage.reportPaths=coverage.xml")
     if config.organization:
         cmd += [f"-Dsonar.organization={config.organization}"]
     # Redact token before writing to logs.
@@ -315,7 +317,9 @@ class SonarService:
         status = str(resp.json().get("projectStatus", {}).get("status", "")).upper()
         if status not in ("OK", "WARN", "ERROR"):
             return None, f"Unexpected quality gate status: {status!r}"
-        return status, None
+        failed = [f"{c.get('metricKey')}={c.get('actualValue')} ({c.get('comparator')} {c.get('errorThreshold')})"
+                  for c in resp.json()["projectStatus"].get("conditions", []) if c.get("status") == "ERROR"]
+        return status, ", ".join(failed) or None
 
     def _fetch_high_issues(
         self,
@@ -571,7 +575,7 @@ class SonarService:
                     total_high_severity_issues=len(cand_issues),
                     new_high_severity_issues=new_count,
                     new_issue_keys=new_issue_keys,
-                    reason=None,
+                    reason=gate_err,
                 ),
                 log_path,
                 log_lines,

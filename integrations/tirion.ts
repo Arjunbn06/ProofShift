@@ -23,15 +23,20 @@ export function verifyBuild(r:TirionResult){
 }
 
 export async function runTirion(prompt:string, cwd:string){
-  const model='openrouter/free'
+  const provider=process.env.PROOFSHIFT_PROVIDER ?? 'openrouter'
+  if(provider!=='groq' && provider!=='openrouter') {
+    throw Error('Unsupported repair provider')
+  }
+  const model=provider==='groq'?'openai/gpt-oss-120b':'openrouter/free'
   const path=join(cwd,'candidate.py')
   if(await lstat(path).catch(()=>null)) throw Error('Output already exists')
   const privateTmp=join(cwd,'.tirion-tmp')
   await mkdir(privateTmp,{mode:0o700})
   const env={
     HOME:process.env.HOME, PATH:process.env.PATH, TMPDIR:privateTmp,
-    OPENROUTER_API_KEY:process.env.OPENROUTER_API_KEY,
-    TIRION_BUILD_PROVIDER_PROFILE:'openrouter',
+    GROQ_API_KEY:provider==='groq'?process.env.GROQ_API_KEY:undefined,
+    OPENROUTER_API_KEY:provider==='openrouter'?process.env.OPENROUTER_API_KEY:undefined,
+    TIRION_BUILD_PROVIDER_PROFILE:provider,
     TIRION_BUILD_BASE_MODEL:model
   }
   const {stdout}=await promisify(execFile)('tirion',[
@@ -40,6 +45,10 @@ export async function runTirion(prompt:string, cwd:string){
     '--prompt-permission-mode','fail-on-ask','--timeout','180','--max-model-requests','6',
     '--format','result-json','--prompt',prompt
   ],{cwd,env,timeout:205000,maxBuffer:1048576}).catch(e=>{
+    const detail=String(e.stderr ?? '')+' '+String(e.stdout ?? '')
+    if(/tool call validation failed|did not match schema/i.test(detail)) throw Error('Tirion write_file schema rejected')
+    if(/rate.limit|too many requests/i.test(detail)) throw Error('Tirion provider rate limited')
+    if(/unauthorized|invalid.api.key/i.test(detail)) throw Error('Tirion provider authentication failed')
     throw Error('Tirion process failed ('+e.code+')')
   })
   const r:TirionResult=JSON.parse(stdout)

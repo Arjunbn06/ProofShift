@@ -135,3 +135,47 @@ def test_stage_entrypoint_requires_exact_protocol(case,monkeypatch,capsys):
     with pytest.raises(SystemExit) as err:
         runpy.run_path(night.__file__,run_name="__main__")
     assert err.value.code==0
+
+
+def test_reproducer_oracle_requires_matching_types_and_recomputes_discount():
+    from backend.evidence import pricing_example,valid_example
+    job={"module":"pricing.calculator","fn":"calculate_line_total"}
+    source="def calculate_line_total(price:float, qty:int, off:float, tax:float)->float: pass"
+    bad={"args":[100,5,10,0.05],"expected":{"line_total":575}}
+    assert not valid_example(job,source,bad)
+    case=pricing_example(job,bad["args"])
+    assert valid_example(job,source,case)
+    assert case["expected"]==pytest.approx(472.5)
+    assert pricing_example(job,[19.99,3,10,0.07])["expected"]==pytest.approx(57.75)
+    for args in [[],[1,True],[1,-2],[10,1,120],[10,1,10,2],[None,1]]:
+        assert pricing_example(job,args) is None
+    assert pricing_example({"module":"other","fn":"calculate_line_total"},bad["args"]) is None
+
+def test_corrective_preflight_uses_disposable_copy(case,monkeypatch):
+    key,folder=case
+    src=folder.parent/"base/src"
+    (src/"alias.py").unlink()
+    original=(src/"sample.py").read_text()
+    (folder/"test_reproducer.py").write_text("def test_add(): assert True")
+    fixed=original.replace("a-b","a+b")
+    def sandbox(config):
+        assert (config.workspace_dir/"src/sample.py").read_text()==fixed
+        assert config.test_mount_path==folder/"test_reproducer.py"
+        return SimpleNamespace(status="passed",passed=1,collected=1)
+    monkeypatch.setattr(night,"run_pytest_in_sandbox",sandbox)
+    assert night.stage("check",key,fixed)=="passed"
+    assert night.stage("check",key,original).startswith("Invalid syntax")
+    assert night.stage("check",key,"").startswith("Missing")
+    assert (src/"sample.py").read_text()==original
+
+
+def test_bulk_rounding_defaults_and_annotations():
+    from backend.evidence import pricing_example,matches
+    import ast
+    bulk={"module":"pricing.calculator","fn":"calculate_bulk_total"}
+    assert pricing_example(bulk,[1.005,10])["expected"]==pytest.approx(9.05)
+    assert pricing_example(bulk,[2,9])["expected"]==pytest.approx(18)
+    assert pricing_example(bulk,[2,4,0]) is None
+    assert pricing_example(dict(bulk,fn="apply_percentage_discount"),[50,25])["expected"]==pytest.approx(37.5)
+    assert matches(ast.parse("str | None",mode="eval").body,None)
+    assert not matches(ast.parse("int",mode="eval").body,False)

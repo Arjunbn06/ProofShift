@@ -49,3 +49,19 @@ Run `npm run coverage` with Docker running to generate both coverage reports. Th
 Run `npm run repair:verify` for a synthetic arithmetic repair using Omega, Tirion's free model, Docker and SonarCloud. Configure the token, organization and two dedicated project keys privately. Exit code 2 means the comparison did not verify the repair. A successful Docker run alone cannot verify it. Rebuild the runner after changing Dockerfile.runner. Set `PROOFSHIFT_LOCAL_ONLY=1` for local-only repairs in `npm run night`.
 
 The property audit is separate from autonomous repairs. For seeds logged at revision 43d093f, replay with that revision. Later versions enumerate all 432 combinations of depth and invalid prefixes in each cycle. Seed and index determine the names and starting position. No security decisions depend on unpredictable test inputs.
+
+### Unattended regression test review
+
+Run `npm run audit:tests` from a clean checkout with the rebuilt Docker runner
+and local Ollama model available. Omega runs an unchanged baseline for each
+service and then runs the same suite against isolated, single-change copies.
+It asks the local model for a focused test suggestion when a mutation survives.
+An infrastructure failure is inconclusive. A missing review is recorded separately.
+No proposed change is applied to the repository.
+
+The default budget is six hours. Set `PROOFSHIFT_AUDIT_SECONDS` to shorten it.
+The last case can finish after the deadline. Execution stops when the queue is
+empty. Restart on the same commit to skip completed cases and retry interrupted
+work. Inspect `logs/audit-<commit>/events.jsonl` and individual JSON checkpoints
+for observed durations and outcomes. Test reviews do not count as verified
+repairs. The repair workflow still requires independent Docker and Sonar gates.

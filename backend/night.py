@@ -10,8 +10,12 @@ import re
 import os
 from pathlib import Path
 import subprocess
+import shutil
+import tempfile
+from backend.evidence import valid_example as accepts_example, pricing_example
 import sys
 import time
+import threading
 
 from backend.atomic import contained, publish
 from backend.config import Settings
@@ -41,23 +45,6 @@ def discover(root, source, allowed):
             if doc:
                 yield dict(file=str(file), root=str(root), relative=rel, module=".".join(parts),
                            fn=fn.name, source=source, requirements=f"{fn.name}({ast.unparse(fn.args)})\n{doc}")
-
-
-def accepts_example(job, original, example):
-    """Check arity without importing or executing repository code."""
-    fn = next(node for node in ast.parse(original).body
-              if isinstance(node, ast.FunctionDef) and node.name == job["fn"])
-    args = fn.args
-    positional = args.posonlyargs + args.args
-    values = example["args"]
-    if (len(values) < len(positional) - len(args.defaults)
-            or (not args.vararg and len(values) > len(positional))
-            or any(default is None for default in args.kw_defaults)):
-        return False
-    for param in positional[:len(values)]:
-        if param.annotation and ast.unparse(param.annotation) in {"Path", "pathlib.Path", "Engine", "Session"}:
-            return False
-    return True
 
 
 def reproducer(job, example):
@@ -103,13 +90,20 @@ def stage(action, key, data):
     if action == "save":
         publish(progress, json.dumps(data), root=root)
         return "saved"
+    if action == "reference":
+        return json.dumps(pricing_example(job, data))
     if action == "test":
         return json.dumps(contained(folder, "test_reproducer.py").read_text())
-    if action not in ("probe", "patch"):
+    if action not in ("probe", "patch", "check"):
         raise ValueError("Invalid action")
     if action == "probe":
         if isinstance(data, dict) and data.get("unsupported") is True:
             return "No deterministic example"
+        if isinstance(data, dict) and job["module"] == "pricing.calculator":
+            reference = pricing_example(job, data.get("args"))
+            if reference is None:
+                return "Invalid model example"
+            data = reference
         test = folder / "test_reproducer.py"
         try:
             script = reproducer(job, data)
@@ -128,7 +122,17 @@ def stage(action, key, data):
         if result.failure_kind != "assertion" or result.failed != 1 or result.collected != 1:
             return f"Unconfirmed probe: {result.status}/{result.failure_kind}"
         return "confirmed"
+    if action == "check":
+        return check_candidate(folder, job, data, settings)
     data = data.rstrip() + "\n"
+    validate_change(job, original, data)
+    rel = job["relative"]
+    diff = "".join(difflib.unified_diff(original.splitlines(True), data.splitlines(True), "a/"+rel, "b/"+rel))
+    publish(folder / "A.diff", diff, root=root)
+    return "ready"
+
+
+def validate_change(job, original, data):
     before, after = ast.parse(original), ast.parse(data)
     def mask(tree):
         targets = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == job["fn"]]
@@ -139,10 +143,30 @@ def stage(action, key, data):
         return ast.dump(tree)
     if mask(before) != mask(after) or ast.dump(ast.parse(original)) == ast.dump(ast.parse(data)):
         raise ValueError("Change must be confined to the documented function body")
-    rel = job["relative"]
-    diff = "".join(difflib.unified_diff(original.splitlines(True), data.splitlines(True), "a/"+rel, "b/"+rel))
-    publish(folder / "A.diff", diff, root=root)
-    return "ready"
+
+
+def check_candidate(folder, job, source, settings):
+    """Use a disposable copy and the immutable reproducer before worker submission."""
+    from backend.services.sandbox import validate_no_unsafe_symlinks
+    root = Path(job["root"])
+    if not isinstance(source, str) or not source.strip() or len(source) > 16000:
+        return "Missing or oversized source"
+    try:
+        validate_change(job, contained(root, job["relative"]).read_text(), source)
+    except (SyntaxError, ValueError):
+        return "Invalid syntax, unchanged code or edit outside target function"
+    validate_no_unsafe_symlinks(root, reject_symlinks=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        workspace = Path(tmp) / "workspace"
+        shutil.copytree(root, workspace, symlinks=True)
+        publish(workspace / job["relative"], source, root=workspace)
+        result = run_pytest_in_sandbox(SandboxRunConfig(
+            workspace_dir=workspace, output_dir=Path(tmp)/"out",
+            test_mount_path=contained(folder, "test_reproducer.py"),
+            pythonpath_subdir=job["source"], image=settings.docker_image, label="corrective"))
+        if result.status == "passed" and result.collected == result.passed == 1:
+            return "passed"
+        return "Reproducer failed: " + str(result.failure_kind)
 
 
 def overnight(args):
@@ -181,15 +205,28 @@ def overnight(args):
     app = create_app(settings)
     worker = app.state.worker
     rows = {}
-    env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "DOCKER_HOST") if k in os.environ}
+    env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "DOCKER_HOST", "PROOFSHIFT_PROVIDER", "PROOFSHIFT_REQUIRE_TIRION", "OPENROUTER_API_KEY") if k in os.environ}
     if os.environ.get("PROOFSHIFT_LOCAL_ONLY") == "1":
         env["PROOFSHIFT_LOCAL_ONLY"] = "1"
     env["RUNS_DIR"] = str(root)
     env["DOCKER_IMAGE"] = settings.docker_image
-    start = time.time()
+    start = time.monotonic()
+    logger = app.state.event_logger
+    batch_id = f"{sha}/{args.seed}"
+    def record():
+        publish(batch / "status.json", json.dumps(dict(batch=batch_id, targets=list(rows.values()),
+                elapsed_seconds=round(time.monotonic()-start, 2), updated=time.time())),root=root)
+    logger.log_event(stage="batch_started",outcome="running",case_id=batch_id)
+    record()
+    stop_updates = threading.Event()
+    def refresh():
+        while not stop_updates.wait(10):
+            record()
+    ticker = threading.Thread(target=refresh, daemon=True)
     with TestClient(app) as client:
         worker.recover_interrupted_runs()
         app.state.monitor.start()
+        ticker.start()
         try:
             for job in discover(snapshot, args.source, settings.allowed_source_paths):
                 if time.monotonic() >= deadline:
@@ -199,6 +236,7 @@ def overnight(args):
                 folder.mkdir(mode=0o700, exist_ok=True)
                 publish(folder / "job.json", json.dumps(job), root=root)
                 row = rows[case] = {"target": job["relative"]+"#"+job["fn"]}
+                record()
                 try:
                     subprocess.run(["node_modules/.bin/tsx", "orchestration/live.ts", folder.relative_to(root).as_posix()],
                                    env=env, check=True, timeout=900)
@@ -222,8 +260,18 @@ def overnight(args):
                         row.update(sonar=ev["sonarqube"], gates=ev["gates"], evidence=str(dest / "results.json"))
                 except Exception as exc:
                     row.update(status="parked", reason=type(exc).__name__, checkpoint=str(folder))
+                finally:
+                    if str(row.get("status","")).startswith(("Repair budget", "Unconfirmed probe", "Invalid model")):
+                        row.update(reason=row["status"],status="parked")
+                    logger.log_event(stage="target_finished",outcome=row.get("status","unknown"),
+                                     case_id=batch_id,run_id=row.get("run_id"),details={"target":row["target"]})
+                    record()
         finally:
+            stop_updates.set()
+            ticker.join()
             app.state.monitor.stop()
+            elapsed = round(time.monotonic() - start, 2)
+            logger.log_event(stage="batch_finished",outcome="finished",case_id=batch_id,duration_seconds=elapsed)
             events = []
             if settings.events_log_path.exists():
                 for line in settings.events_log_path.read_text().splitlines():
@@ -232,9 +280,11 @@ def overnight(args):
                     except ValueError:
                         continue
             runs = [r for r in rows.values() if "run_id" in r]
-            report = generate_morning_report(runs=runs, events=[e for e in events if e.get("run_id") in {r["run_id"] for r in runs}],
+            begin = max((i for i,e in enumerate(events) if e.get("case_id")==batch_id and e.get("stage")=="batch_started"),default=0)
+            report = generate_morning_report(runs=runs, events=events[begin:],
                                              pull_requests=[r for r in runs if r.get("pr_url")])
-            report["elapsed_seconds"] = round(time.time() - start, 2)
+            report["elapsed_seconds"] = elapsed
+            report["parked_jobs"] = sum(r.get("status")=="parked" for r in rows.values())
             report["evidence_references"] = [r["evidence"] for r in runs if r.get("evidence")]
             report.update(base_sha=sha, targets=list(rows.values()), actual_additional_cost_inr=None)
             publish(batch / "morning.json", json.dumps(report, indent=2), root=root)
@@ -248,14 +298,14 @@ def dispatch(request):
     if not isinstance(request, dict) or set(request) != {"action", "key", "data"}:
         raise ValueError("Invalid stage request")
     action, key, data = request["action"], request["key"], request["data"]
-    if not isinstance(key, str) or action not in ("load", "save", "test", "probe", "patch"):
+    if not isinstance(key, str) or action not in ("load", "save", "test", "probe", "patch", "reference", "check"):
         raise ValueError("Invalid stage action or identifier")
     if action in ("load", "test") and data is not None:
         raise ValueError("Unexpected stage payload")
     if action == "save" and (not isinstance(data, dict) or type(data.get("next")) is not int
                              or not 0 <= data["next"] <= 5):
         raise ValueError("Invalid checkpoint")
-    if action == "patch" and not isinstance(data, str):
+    if action in ("patch", "check") and not isinstance(data, str):
         raise ValueError("Invalid source")
     return stage(action, key, data)
 

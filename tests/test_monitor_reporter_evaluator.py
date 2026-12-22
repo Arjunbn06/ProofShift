@@ -59,7 +59,7 @@ def test_morning_report_metrics_and_percentiles(tmp_path: Path):
     assert report["median_execution_seconds"] == 20.0
     assert report["p95_execution_seconds"] == 30.0
     assert report["peak_resource_usage"]["cpu_percent"] == 72.5
-    assert report["autonomous_execution_duration_seconds"] == 3900.0
+    assert report["autonomous_execution_duration_seconds"] == 0.0
     assert report["interruptions"] == 1
     assert report["actual_additional_cost_inr"] is None
     assert out_path.exists() and json.loads(out_path.read_text(encoding="utf-8"))["verified_repairs"] == 1
@@ -125,3 +125,28 @@ def test_benchmark_evaluator_full_10_bug_10_control_scoring():
     assert res["metrics"]["tournament_gain_over_a"] == 1
     assert res["metrics"]["correct_controls_modified"] == 0
     assert all(res["targets_met"].values())
+
+
+def test_activity_excludes_overnight_gaps_and_counts_overlaps_once():
+    def event(run, hour):
+        return {"timestamp": f"2026-12-22T{hour:02d}:00:00Z", "stage":"test", "run_id":run}
+    events=[event("R1",1),event("R1",3),event("R2",2),event("R2",4),event("R3",7),event("R3",8),
+            {"stage":"heartbeat","timestamp":"2026-12-22T22:00:00Z"}]
+    report=generate_morning_report(runs=[{"status":"parked"}],events=events)
+    assert report["parked_jobs"]==1
+    assert report["last_heartbeat"]==events[-1]["timestamp"]
+    assert report["autonomous_execution_duration_seconds"]==14400
+
+
+def test_latest_batch_includes_pre_worker_failures(tmp_path):
+    from backend.services.reporter import latest_batch
+    assert latest_batch(tmp_path)["elapsed_seconds"] is None
+    folder=tmp_path/"night"/"sha"/"25"
+    folder.mkdir(parents=True)
+    (folder/"morning.json").write_text(json.dumps({"elapsed_seconds":31,"targets":[
+        {"status":"parked","target":"src/a.py#f","reason":"timeout"},{"status":"rejected"}]}))
+    (folder/"status.json").write_text("{")
+    result=latest_batch(tmp_path)
+    assert result["parked_jobs"]==1 and result["batch_targets"]==2
+    assert result["elapsed_seconds"]==31
+    assert result["parked_targets"]==[{"target":"src/a.py#f","reason":"timeout"}]

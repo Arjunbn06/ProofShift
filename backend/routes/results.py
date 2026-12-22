@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select
 
 from backend.models import Event, PullRequest, Run
-from backend.services.reporter import generate_morning_report
+from backend.services.reporter import generate_morning_report, latest_batch
 
 router = APIRouter(tags=["results"])
 
@@ -143,13 +143,16 @@ def get_metrics_summary(request: Request) -> dict[str, Any]:
             for p in prs
         ]
 
-    events = event_logger.read_events(limit=2000)
+    events = event_logger.read_events(limit=0)
     report = generate_morning_report(runs=run_dicts, events=events, pull_requests=pr_dicts)
     completed = report["total_completed_jobs"]
     verified = report["verified_repairs"]
     active = sum(1 for r in run_dicts if r["status"] in ("queued", "running", "testing"))
 
     return {
+        **latest_batch(request.app.state.settings.runs_dir),
+        "heartbeat_count": report["heartbeat_count"],
+        "last_heartbeat": report["last_heartbeat"],
         "total_runs": report["total_runs"],
         "verified_fixes": verified,
         "rejected_candidates": report["rejected_candidates"],
@@ -216,10 +219,13 @@ def get_morning_report(request: Request) -> dict[str, Any]:
             for p in prs
         ]
 
-    events = event_logger.read_events(limit=5000)
-    return generate_morning_report(
+    events = event_logger.read_events(limit=0)
+    report = generate_morning_report(
         runs=run_dicts,
         events=events,
         pull_requests=pr_dicts,
-        output_path=settings.runs_dir / "morning_report.json",
     )
+    report.update(latest_batch(settings.runs_dir))
+    from backend.atomic import publish
+    publish(settings.runs_dir / "morning_report.json",json.dumps(report,indent=2),root=settings.runs_dir)
+    return report

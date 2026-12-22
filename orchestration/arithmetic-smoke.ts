@@ -24,7 +24,7 @@ export async function smoke(){
     if(process.argv.includes('--sonar')){
       const python=fileURLToPath(new URL('../.venv/bin/python',import.meta.url))
       const evidence=JSON.parse(execFileSync(python,['-m','backend.repair_gate'],{
-        input:JSON.stringify({original:source,repaired:result.source}),encoding:'utf8',timeout:420000
+        input:JSON.stringify({original:source,repaired:result.source}),encoding:'utf8',timeout:2520000
       }))
       console.log(JSON.stringify(evidence))
       if(evidence.verified!==true) process.exitCode=2

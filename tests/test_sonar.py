@@ -272,3 +272,12 @@ def test_cloud_rejects_bad_auth_and_incomplete_issue_data():
             assert not service.check_health()[0]
             issues,reason=service._fetch_high_issues(client,"base")
             assert issues is None and reason
+
+
+def test_exact_gate_diagnostics_preserve_failed_metric_and_threshold():
+    payload={"projectStatus":{"status":"ERROR","conditions":[
+        {"metricKey":"new_coverage","status":"ERROR","actualValue":"61","errorThreshold":"80","comparator":"LT"},
+        {"metricKey":"new_security_rating","status":"OK"}]}}
+    with _make_mock_client(lambda request:httpx.Response(200,json=payload)) as client:
+        service=SonarService(SonarConfig(enabled=True),http_client=client)
+        assert service._fetch_quality_gate(client,"analysis")==("ERROR","new_coverage=61 (LT 80)")

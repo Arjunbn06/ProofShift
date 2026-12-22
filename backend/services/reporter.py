@@ -65,18 +65,27 @@ def generate_morning_report(
         if "timeout" in str(r.get("reason", "")).lower()
     )
 
-    timestamps: list[datetime] = []
+    timestamps: dict[str, list[datetime]] = {}
     for e in events:
+        if e.get("stage") == "heartbeat":
+            continue
+        if not e.get("run_id"):
+            continue
         ts = e.get("timestamp")
         if isinstance(ts, str):
             try:
-                timestamps.append(datetime.fromisoformat(ts.replace("Z", "+00:00")))
+                timestamps.setdefault(e["run_id"], []).append(datetime.fromisoformat(ts.replace("Z", "+00:00")))
             except ValueError:
                 pass
-    if len(timestamps) >= 2:
-        exec_duration_s = round((max(timestamps) - min(timestamps)).total_seconds(), 2)
-    else:
-        exec_duration_s = 0.0
+    # Union actual run intervals. Do not count idle gaps or overlapping work twice.
+    intervals = sorted((min(group), max(group)) for group in timestamps.values() if len(group) >= 2)
+    end = None
+    exec_duration_s = 0.0
+    for start, finish in intervals:
+        left = max(start, end) if end is not None else start
+        exec_duration_s += max(0.0, (finish-left).total_seconds())
+        end = max(left, finish)
+    exec_duration_s = round(exec_duration_s, 2)
 
     pr_links = [
         {
@@ -115,6 +124,8 @@ def generate_morning_report(
             "gpu_memory_used_mb": max(gpu_samples) if gpu_samples else None,
         },
         "heartbeat_count": len(heartbeats),
+        "last_heartbeat": heartbeats[-1].get("timestamp") if heartbeats else None,
+        "parked_jobs": sum(r.get("status") == "parked" for r in runs),
         "autonomous_execution_duration_seconds": exec_duration_s,
         "interruptions": interruptions,
         "pull_requests": pr_links,
@@ -127,3 +138,19 @@ def generate_morning_report(
         output_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
     return report
+
+def latest_batch(root):
+    """Read the newest real coordinator snapshot, including pre-worker failures."""
+    import json
+    snapshots = [p for p in (root / "night").glob("*/*/*.json")
+                 if p.name in {"status.json", "morning.json"} and p.resolve().is_relative_to(root.resolve())]
+    for path in sorted(snapshots, key=lambda p:p.stat().st_mtime, reverse=True):
+        try:
+            report = json.loads(path.read_text())
+            parked = [{"target":row.get("target"), "reason":row.get("reason")}
+                      for row in report["targets"] if row.get("status")=="parked"]
+            return {"parked_jobs":len(parked), "parked_targets":parked,
+                    "elapsed_seconds":report["elapsed_seconds"],"batch_targets":len(report["targets"])}
+        except (KeyError, ValueError, TypeError, OSError):
+            continue
+    return {"parked_jobs":0,"parked_targets":[],"elapsed_seconds":None,"batch_targets":0}

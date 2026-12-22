@@ -266,12 +266,19 @@ export default function App() {
                 }
               />
               <MetricCard
-                label="Autonomous Time"
-                value={formatDuration(summary?.autonomous_execution_duration_seconds)}
-                hint="Cost not metered"
+                label="Latest batch elapsed"
+                value={formatDuration(summary?.elapsed_seconds)}
+                hint="Measured by coordinator"
               />
             </section>
 
+            <section className="rounded-lg border border-slate-800 bg-slate-900 p-4 text-sm">
+              <div className="flex flex-wrap justify-between gap-3">
+                <strong>Parked in latest batch · {summary?.parked_jobs ?? 0}</strong>
+                <span>Heartbeats · {summary?.heartbeat_count ?? 0} · Last {summary?.last_heartbeat ? new Date(summary.last_heartbeat).toLocaleString() : "unavailable"}</span>
+              </div>
+              {summary?.parked_targets?.map(row => <p className="mt-2 text-amber-300" key={row.target}>{row.target} — {row.reason}</p>)}
+            </section>
             <section className="rounded-lg border border-slate-800 bg-slate-900">
               <div className="border-b border-slate-800 px-4 py-3 text-sm font-semibold">
                 Run History ({runs.length})

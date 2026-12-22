@@ -42,18 +42,8 @@ Return only JSON with these fields:
 }
 `;
 
-  const raw = await llm(
-    systemPrompt,
-    JSON.stringify({
-      task,
-      requirements,
-      sourceCode
-    })
-  );
-
-  const cleaned = cleanJSON(raw);
-
-  const result = JSON.parse(cleaned);
+  let result: TestPlan | undefined;
+  let lastError: unknown;
 
   const fields = [
     "testName",
@@ -61,17 +51,46 @@ Return only JSON with these fields:
     "expectedBehavior",
     "predictedActualBehavior",
     "assertion"
-  ];
+  ] as const;
 
-  for (const field of fields) {
-    if (
-      typeof result?.[field] !== "string" ||
-      result[field].trim() === ""
-    ) {
-      throw new Error(
-        `Invalid test plan field: ${field}`
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const raw = await llm(
+        systemPrompt + "\nAll five fields must be non-empty strings. Serialize structured inputs as JSON text." +
+          (attempt ? " Correct the previous schema error. Include every required field." : ""),
+        JSON.stringify({ task, requirements, sourceCode })
       );
+
+      const candidate = JSON.parse(cleanJSON(raw));
+
+      if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+        throw new Error("Expected one test plan object");
+      }
+      for (const field of ["input", "expectedBehavior", "predictedActualBehavior"]) {
+        const value = candidate[field];
+        if (value != null && typeof value !== "string") {
+          if (typeof value === "object" && !Object.keys(value).length) throw Error("Empty structured value");
+          candidate[field] = JSON.stringify(value);
+        }
+      }
+      for (const field of fields) {
+        if (
+          typeof candidate?.[field] !== "string" ||
+          candidate[field].trim() === "" || candidate[field].length > 2048
+        ) {
+          throw new Error(`Invalid test plan field: ${field}`);
+        }
+      }
+
+      result = candidate;
+      break;
+    } catch (error) {
+      lastError = error;
     }
+  }
+
+  if (!result) {
+    throw lastError ?? new Error("Invalid test plan");
   }
 
   return {

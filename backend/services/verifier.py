@@ -40,6 +40,19 @@ from backend.services.sandbox import (
 from backend.services.sonar import SonarConfig, SonarScanResult, SonarService
 
 
+def _copy_coverage(logs, workspace):
+    """Map the runner's read-only container paths to the scanner's project root."""
+    from backend.atomic import publish
+    xml = logs / "coverage.xml"
+    if not xml.is_file() or xml.is_symlink():
+        raise ValueError("Missing generated coverage evidence")
+    if xml.stat().st_size > 0:
+        text = xml.read_text().replace("<source>/workspace/", "<source>")
+        publish(workspace / "coverage.xml", text, root=workspace)
+    else:
+        raise ValueError("Empty generated coverage evidence")
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -180,6 +193,7 @@ class VerificationPipeline:
                     label=label,
                     image=cfg.docker_image,
                     limits=cfg.sandbox_limits,
+                    measure_coverage=bool(cfg.sonar_config.organization and cfg.sonar_config.enabled and label in ("regression", "coverage")),
                 )
             )
         if cfg.execution_mode == "trusted_host":
@@ -257,6 +271,10 @@ class VerificationPipeline:
                     label="original_reproducer",
                     test_mount_path=reproducer_path,
                 )
+                if cfg.sonar_config.organization and cfg.sonar_config.enabled:
+                    self._execute_tests(cfg=cfg, workspace_dir=base_snapshot, output_dir=base_logs,
+                                        label="coverage", target_path=cfg.regression_target)
+                    _copy_coverage(base_logs, base_snapshot)
                 base_sonar = sonar.scan_and_compare(
                     run_id=cfg.run_id,
                     candidate_id=None,
@@ -383,6 +401,8 @@ class VerificationPipeline:
                             hidden_outcome = _unverified_outcome("Hidden expected-behavior check not configured")
 
                         # 6. Run SonarQube against exact candidate snapshot.
+                        if cfg.sonar_config.organization and cfg.sonar_config.enabled:
+                            _copy_coverage(cand_logs, patch_res.snapshot_dir)
                         sonar_res = sonar.scan_and_compare(
                             run_id=cfg.run_id,
                             candidate_id=cid,

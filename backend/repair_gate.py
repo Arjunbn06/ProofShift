@@ -35,7 +35,7 @@ def main():
     settings = Settings()
     config = SonarConfig(enabled=True, base_url="https://sonarcloud.io",
                          token=settings.sonar_token, organization=settings.sonar_organization,
-                         base_key=settings.sonar_base_key, candidate_key=settings.sonar_candidate_key)
+                         base_key=settings.sonar_base_key, candidate_key=settings.sonar_candidate_key, timeout_seconds=600.0)
     if "Arjunbn06_ProofShift" in (config.base_key, config.candidate_key):
         raise ValueError("Use dedicated comparison projects, never the main project")
     request = json.load(sys.stdin)

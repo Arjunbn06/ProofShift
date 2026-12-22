@@ -137,6 +137,7 @@ class SandboxRunConfig:
     container_name: str | None = None
     reject_symlinks: bool = True
     docker_binary: str = "docker"
+    measure_coverage: bool = False
 
 
 @dataclass(frozen=True)
@@ -427,6 +428,10 @@ def build_docker_run_command(
 
     cmd.extend(["--group-add", str(reports.stat().st_gid)])
     cmd.extend(["-v", _format_mount_spec(reports, "/reports", "rw")])
+    if config.measure_coverage:
+        cmd.extend(["-e", "COVERAGE_FILE=/tmp/.coverage"])
+        pytest_cmd.extend([f"--cov={pythonpath_val}", "--cov-config=/dev/null",
+                           "--cov-report=xml:/reports/coverage.xml"])
     cmd.append(config.image)
     cmd.extend(pytest_cmd)
     return cmd
@@ -615,6 +620,14 @@ def run_pytest_in_sandbox(config: SandboxRunConfig) -> TestExecutionResult:
                 config.limits.max_junit_bytes,
             )
 
+        if config.measure_coverage:
+            report = output_dir / "coverage.xml"
+            if report.is_symlink() or (report.exists() and not report.is_file()):
+                raise SandboxSecurityError("Refusing stale coverage report")
+            if report.exists():
+                report.rename(output_dir / f"coverage-{uuid.uuid4().hex}.xml")
+            if not timed_out:
+                _extract_verified_junit(reports_tmp_dir / "coverage.xml", report, config.limits.max_junit_bytes)
         # Detect OOM kill (exit code 137) before generic classification.
         if not timed_out and exit_code == 137:
             status = "error"

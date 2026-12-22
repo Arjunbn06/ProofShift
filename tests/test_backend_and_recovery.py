@@ -279,3 +279,23 @@ def test_recovery_requeues_untrustworthy_evidence(tmp_path, change):
     assert app.state.worker.recover_interrupted_runs()==1
     with app.state.session_factory() as session:
         assert session.execute(select(Run)).scalar_one().status=="queued"
+
+
+def test_coverage_requires_fresh_regular_report_and_maps_container_source(tmp_path):
+    from backend.services.verifier import _copy_coverage
+    import pytest
+    workspace=tmp_path/"candidate"
+    workspace.mkdir()
+    report=tmp_path/"coverage.xml"
+    for bad in ("missing","empty","link"):
+        if bad=="empty":
+            report.touch()
+        if bad=="link":
+            report.unlink()
+            report.symlink_to(__file__)
+        with pytest.raises(ValueError):
+            _copy_coverage(tmp_path,workspace)
+    report.unlink()
+    report.write_text("<coverage><sources><source>/workspace/src</source></sources></coverage>")
+    _copy_coverage(tmp_path,workspace)
+    assert "<source>src</source>" in (workspace/"coverage.xml").read_text()

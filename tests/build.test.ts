@@ -1,4 +1,4 @@
-import {it,vi,expect,afterEach} from 'vitest'
+import {it,vi,expect,beforeEach,afterEach} from 'vitest'
 import {mkdtemp,readFile,writeFile,rm,symlink} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -13,7 +13,11 @@ vi.mock('node:child_process',async original=>{
     fake.path=opts.cwd
     const write=async()=>{
       expect(args).toContain('fail-on-ask')
-      expect(opts.env.TIRION_BUILD_BASE_MODEL).toBe('openrouter/free')
+      const provider=process.env.PROOFSHIFT_PROVIDER ?? 'groq'
+      expect(opts.env.TIRION_BUILD_PROVIDER_PROFILE).toBe(provider)
+      expect(opts.env.TIRION_BUILD_BASE_MODEL).toBe(
+        provider==='groq'?'openai/gpt-oss-120b':'openrouter/free'
+      )
       if(fake.mode==='fail') throw Object.assign(Error('private'),{code:9,stderr:'private'})
       const path=join(opts.cwd,'candidate.py')
       if(fake.mode==='link') await symlink('original.py',path)
@@ -24,7 +28,16 @@ vi.mock('node:child_process',async original=>{
     write().then(r=>callback(null,r),err=>callback(err))
   }}
 })
-afterEach(()=>{fake.mode='ok'})
+beforeEach(()=>{vi.stubEnv('PROOFSHIFT_PROVIDER','groq')})
+afterEach(()=>{fake.mode='ok';vi.unstubAllEnvs()})
+
+it('supports OpenRouter explicitly',async()=>{
+  vi.stubEnv('PROOFSHIFT_PROVIDER','openrouter')
+  const result=await blue({source:'old'},true)
+  expect(result).toMatchObject({
+    source:'new',model:'openrouter/free',provider:'tirion-build'
+  })
+})
 it('isolates the build in a disposable Git worktree and checks provenance',async()=>{
   const result=await blue({source:'old'},true)
   expect(result).toMatchObject({source:'new',session:'session',provider:'tirion-build'})

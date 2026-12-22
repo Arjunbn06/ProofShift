@@ -20,15 +20,17 @@ function setup(next:number){
     if(action==='load') return JSON.stringify({job:{file:'sample.py',requirements:'add'},original:'def add(a,b): return a-b',state})
     if(action==='test') return JSON.stringify('assert add(2,3)==5')
     if(action==='save') Object.assign(state,data)
+    if(action==='reference') return 'null'
+    if(action==='check') return 'passed'
     return action==='probe'?'confirmed':'ready'
   })
   return {actions,state}
 }
 it('resumes from probe, records provider failure and checkpoints the patch',async()=>{
   const {actions,state}=setup(2)
-  vi.mocked(blue).mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce({source:'fixed',provider:'ollama'})
+  vi.mocked(blue).mockRejectedValueOnce(Error('offline')).mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce({source:'fixed',provider:'ollama'})
   await import('../orchestration/live')
-  expect(actions).toEqual(['load','probe','save','test','save','patch','save'])
+  expect(actions).toEqual(['load','probe','save','test','save','save','save','check','save','patch','save'])
   expect(state).toMatchObject({next:5,tirionFailure:'offline',build:{provider:'ollama'}})
 })
 it('stops before probing when scout finds no suspicion',async()=>{
@@ -57,7 +59,7 @@ it('keeps model output and paths in stdin through all five stages',async()=>{
     .mockResolvedValueOnce(JSON.stringify({args:[2,3],expected:5}))
   vi.mocked(blue).mockResolvedValueOnce({source:'-c ; echo never',provider:'tirion-build'} as any)
   await import('../orchestration/live')
-  expect(actions).toEqual(['load','save','save','probe','save','test','save','patch','save'])
+  expect(actions).toEqual(['load','save','reference','save','probe','save','test','save','check','save','patch','save'])
   expect(state.next).toBe(5)
   for(const [exe,args] of vi.mocked(execFileSync).mock.calls){
     expect(exe).toMatch(/\.venv\/bin\/python$/)
@@ -81,4 +83,14 @@ it.each(['matched','Unsupported positional example','Unconfirmed probe: error/co
   await import('../orchestration/live')
   expect(state).toMatchObject({next:5,stop:verdict==='matched'?'No assertion mismatch':verdict})
   expect(blue).not.toHaveBeenCalled()
+})
+it('resumes the last allowed attempt without fallback or publication',async()=>{
+  const {actions,state}=setup(3)
+  Object.assign(state,{attempts:2,tirionFailure:'offline'})
+  process.env={...process.env,PROOFSHIFT_REQUIRE_TIRION:'1'}
+  vi.mocked(blue).mockRejectedValue(Error('offline'))
+  await import('../orchestration/live')
+  expect(blue).toHaveBeenCalledExactlyOnceWith(expect.anything(),true)
+  expect(state).toMatchObject({attempts:3,next:5,stop:expect.stringContaining('budget exhausted')})
+  expect(actions).not.toContain('patch')
 })

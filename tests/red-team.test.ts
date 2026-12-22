@@ -68,3 +68,18 @@ describe("Red Team Agent", () => {
     ).rejects.toThrow();
   });
 });
+
+it('recovers malformed plans, preserving structured values and zero',async()=>{
+  let calls=0
+  const llm=async()=>++calls===1?'bad':JSON.stringify({...validPlan,input:[12,0],expectedBehavior:0,predictedActualBehavior:{result:1}})
+  const plan=await redTeam(task,requirements,'source',llm)
+  expect(calls).toBe(2)
+  expect(plan.input).toBe('[12,0]')
+  expect(plan.expectedBehavior).toBe('0')
+  expect(plan.predictedActualBehavior).toBe('{"result":1}')
+})
+it('caps malformed plan attempts at three',async()=>{
+  let calls=0
+  await expect(redTeam(task,requirements,'source',async()=>{calls++;return JSON.stringify({...validPlan,expectedBehavior:null})})).rejects.toThrow()
+  expect(calls).toBe(3)
+})
