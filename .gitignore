@@ -13,3 +13,5 @@ coverage/
 logs/
 *.db
 dashboard/dist/
+.coverage
+.scannerwork/

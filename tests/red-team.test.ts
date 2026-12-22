@@ -29,7 +29,7 @@ describe("Red Team Agent", () => {
       JSON.stringify(validPlan);
 
     const result = await redTeam(
-      task, requirements, mockLLM
+      task, requirements, "def checkout(): pass", mockLLM
     );
 
     expect(result.taskId).toBe("PS-001");
@@ -44,7 +44,7 @@ describe("Red Team Agent", () => {
       JSON.stringify({ testName: "test_bug" });
 
     await expect(
-      redTeam(task, requirements, mockLLM)
+      redTeam(task, requirements, "def checkout(): pass", mockLLM)
     ).rejects.toThrow();
   });
 
@@ -52,7 +52,7 @@ describe("Red Team Agent", () => {
     const mockLLM = async () => "invalid JSON";
 
     await expect(
-      redTeam(task, requirements, mockLLM)
+      redTeam(task, requirements, "def checkout(): pass", mockLLM)
     ).rejects.toThrow();
   });
 
@@ -64,7 +64,7 @@ describe("Red Team Agent", () => {
       });
 
     await expect(
-      redTeam(task, requirements, mockLLM)
+      redTeam(task, requirements, "def checkout(): pass", mockLLM)
     ).rejects.toThrow();
   });
 });

@@ -99,7 +99,7 @@ def stage_dev_stub_artifacts(run_dir: Path, benchmark_dir: Path) -> dict[str, st
             raise FileNotFoundError(f"Development stub artifact missing: {src}")
         dest = run_dir / dest_name
         from backend.atomic import publish
-        publish(dest, src.read_text())
+        publish(dest, src.read_text(), root=run_dir)
         copied[dest_name] = str(dest)
     return copied
 
@@ -501,7 +501,7 @@ class VerificationPipeline:
 
             results_path = run_dir / "results.json"
             from backend.atomic import publish
-            publish(results_path, json.dumps(results_doc, indent=2))
+            publish(results_path, json.dumps(results_doc, indent=2), root=run_dir)
             return results_doc
         finally:
             shutil.rmtree(base_snapshot, ignore_errors=True)

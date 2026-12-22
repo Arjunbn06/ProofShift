@@ -6,18 +6,22 @@ import fcntl
 import hashlib
 import json
 import keyword
+import re
 import os
 from pathlib import Path
 import subprocess
 import sys
 import time
 
-from backend.atomic import publish
+from backend.atomic import contained, publish
+from backend.config import Settings
 from backend.services.sandbox import SandboxRunConfig, run_pytest_in_sandbox
 
 
 def discover(root, source, allowed):
-    for file in sorted((root / source).rglob("*.py")):
+    for file in sorted(contained(root, source).rglob("*.py")):
+        if file.is_symlink() or not file.is_file():
+            continue
         rel = file.relative_to(root).as_posix()
         if not any(rel.startswith(prefix.rstrip("/") + "/") for prefix in allowed):
             continue
@@ -50,22 +54,55 @@ def reproducer(job, example):
             "    assert target(*case['args']) == case['expected']\n")
 
 
-def stage(action, folder, data):
-    job = json.loads((folder / "job.json").read_text())
+def load_case(root, key):
+    if not re.fullmatch(r"night/(?:[a-f0-9]{40}|[a-f0-9]{64})/-?[0-9]+/[a-f0-9]{24}", key):
+        raise ValueError("Invalid case identifier")
+    folder = contained(root, key)
+    snapshot = contained(root, key.rsplit("/", 1)[0] + "/base")
+    record = json.loads(contained(folder, "job.json").read_text())
+    source = record["source"]
+    if not all(part.isidentifier() for part in source.split("/")):
+        raise ValueError("Invalid source")
+    relative = record["relative"]
+    file = contained(snapshot, relative)
+    case = hashlib.sha256((relative + "#" + record["fn"]).encode()).hexdigest()[:24]
+    if (case != folder.name or not file.is_relative_to(snapshot / source)
+            or str(file) != record["file"] or str(snapshot) != record["root"]):
+        raise ValueError("Job does not match snapshot")
+    for job in discover(snapshot, source, [source + "/"]):
+        if job["file"] == str(file) and job["fn"] == record["fn"]:
+            return folder, job, file.read_text()
+    raise ValueError("Unknown target")
+
+
+def stage(action, key, data):
+    settings = Settings()
+    root = settings.runs_dir.absolute()
+    folder, job, original = load_case(root, key)
+    progress = contained(folder, "progress.json")
+    if action == "load":
+        state = json.loads(progress.read_text()) if progress.exists() else {"next": 0}
+        return json.dumps(dict(job=job, original=original, state=state))
+    if action == "save":
+        publish(progress, json.dumps(data), root=root)
+        return "saved"
+    if action == "test":
+        return json.dumps(contained(folder, "test_reproducer.py").read_text())
+    if action not in ("probe", "patch"):
+        raise ValueError("Invalid action")
     if action == "probe":
         test = folder / "test_reproducer.py"
-        publish(test, reproducer(job, data))
+        publish(test, reproducer(job, data), root=root)
         result = run_pytest_in_sandbox(SandboxRunConfig(
-            workspace_dir=Path(job["root"]), output_dir=folder / "probe",
+            workspace_dir=Path(job["root"]), output_dir=contained(folder, "probe"),
             test_mount_path=test, pythonpath_subdir=job["source"], label="docstring",
-            image=job["image"]))
-        publish(folder / "probe.json", json.dumps(result.to_contract_outcome()))
+            image=settings.docker_image))
+        publish(folder / "probe.json", json.dumps(result.to_contract_outcome()), root=root)
         if result.status == "passed":
             return "matched"
         if result.failure_kind != "assertion" or result.failed != 1 or result.collected != 1:
             raise RuntimeError(f"Unconfirmed probe: {result.status}/{result.failure_kind}")
         return "confirmed"
-    original = Path(job["file"]).read_text()
     data = data.rstrip() + "\n"
     before, after = ast.parse(original), ast.parse(data)
     def mask(tree):
@@ -79,13 +116,12 @@ def stage(action, folder, data):
         raise ValueError("Change must be confined to the documented function body")
     rel = job["relative"]
     diff = "".join(difflib.unified_diff(original.splitlines(True), data.splitlines(True), "a/"+rel, "b/"+rel))
-    publish(folder / "A.diff", diff)
+    publish(folder / "A.diff", diff, root=root)
     return "ready"
 
 
 def overnight(args):
     from fastapi.testclient import TestClient
-    from backend.config import Settings
     from backend.main import create_app
     from backend.services.patch import create_snapshot_from_git_commit
     from backend.services.reporter import generate_morning_report
@@ -101,24 +137,28 @@ def overnight(args):
     settings.pythonpath_subdir = args.source
     if not all(p.isidentifier() for p in args.source.split("/")):
         raise ValueError("Supply a relative Python source directory")
-    root = settings.runs_dir.resolve()
+    root = settings.runs_dir.absolute()
+    if root.is_symlink():
+        raise ValueError("Linked runs directory")
     root.mkdir(parents=True, exist_ok=True)
-    lock = (root / "night.lock").open("a")
+    lock = contained(root, "night.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    batch = root / "night" / sha / str(args.seed)
+    batch = contained(root, f"night/{sha}/{args.seed}")
     batch.mkdir(parents=True, exist_ok=True)
-    snapshot = batch / "base"
+    snapshot = contained(batch, "base")
     if not snapshot.exists():
-        temp = batch / "snapshot.tmp"
+        temp = contained(batch, "snapshot.tmp")
         create_snapshot_from_git_commit(repo, sha, temp)
         temp.rename(snapshot)
-    if not (snapshot / args.source).is_dir():
+    if not contained(snapshot, args.source).is_dir():
         raise ValueError("No such source directory at HEAD")
     deadline = time.monotonic() + args.hours * 3600
     app = create_app(settings)
     worker = app.state.worker
     rows = {}
     env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "DOCKER_HOST") if k in os.environ}
+    env["RUNS_DIR"] = str(root)
+    env["DOCKER_IMAGE"] = settings.docker_image
     start = time.time()
     with TestClient(app) as client:
         worker.recover_interrupted_runs()
@@ -128,15 +168,14 @@ def overnight(args):
                 if time.monotonic() >= deadline:
                     break
                 case = hashlib.sha256((job["relative"]+"#"+job["fn"]).encode()).hexdigest()[:24]
-                folder = batch / case
-                folder.mkdir(exist_ok=True)
-                job["image"] = settings.docker_image
-                publish(folder / "job.json", json.dumps(job))
+                folder = contained(batch, case)
+                folder.mkdir(mode=0o700, exist_ok=True)
+                publish(folder / "job.json", json.dumps(job), root=root)
                 row = rows[case] = {"target": job["relative"]+"#"+job["fn"]}
                 try:
-                    subprocess.run(["node_modules/.bin/tsx", "orchestration/live.ts", str(folder)],
+                    subprocess.run(["node_modules/.bin/tsx", "orchestration/live.ts", folder.relative_to(root).as_posix()],
                                    env=env, check=True, timeout=900)
-                    state = json.loads((folder / "progress.json").read_text())
+                    state = json.loads(contained(folder, "progress.json").read_text())
                     row.update(repair_provider=(state.get("build") or {}).get("provider"), tirion_failure=state.get("tirionFailure"))
                     if state.get("stop"):
                         row["status"] = state["stop"]
@@ -144,14 +183,14 @@ def overnight(args):
                     res = client.post("/runs", json=dict(case_id=case, base_sha=sha, seed=args.seed))
                     res.raise_for_status()
                     rid = res.json()["run_id"]
-                    dest = root / rid
+                    dest = contained(root, rid)
                     if res.json()["status"] == "queued":
                         # A.diff is the readiness marker, always written last.
                         for name in ("test_reproducer.py", "A.diff"):
-                            publish(dest / name, (folder / name).read_text())
+                            publish(dest / name, contained(folder, name).read_text(), root=root)
                         worker.process_one(rid)
                     row.update(client.get("/runs/"+rid).json())
-                    if (dest / "results.json").exists():
+                    if contained(dest, "results.json").exists():
                         ev = json.loads((dest / "results.json").read_text())["candidates"]["A"]
                         row.update(sonar=ev["sonarqube"], gates=ev["gates"], evidence=str(dest / "results.json"))
                 except Exception as exc:
@@ -171,7 +210,7 @@ def overnight(args):
             report["elapsed_seconds"] = round(time.time() - start, 2)
             report["evidence_references"] = [r["evidence"] for r in runs if r.get("evidence")]
             report.update(base_sha=sha, targets=list(rows.values()), actual_additional_cost_inr=None)
-            publish(batch / "morning.json", json.dumps(report, indent=2))
+            publish(batch / "morning.json", json.dumps(report, indent=2), root=root)
             print(batch / "morning.json")
             lock.close()
     if any(row.get("status") == "parked" for row in rows.values()):
@@ -179,8 +218,8 @@ def overnight(args):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] in (["probe"], ["patch"]):
-        print(stage(sys.argv[1], Path(sys.argv[2]), json.load(sys.stdin)))
+    if sys.argv[1:2] and sys.argv[1] in {"load", "save", "test", "probe", "patch"}:
+        print(stage(sys.argv[1], sys.argv[2], json.load(sys.stdin)))
     else:
         parser = argparse.ArgumentParser()
         parser.add_argument("repo", type=Path)

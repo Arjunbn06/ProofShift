@@ -8,10 +8,11 @@ import type { BugTask } from "../contracts/types";
 export async function scout(
   filePath: string,
   requirements: string,
-  llm: typeof askLLM = askLLM
+  llm: typeof askLLM = askLLM,
+  suppliedSource?: string
 ): Promise<BugTask | null> {
 
-  const sourceCode = await readFile(filePath, "utf8");
+  const sourceCode = suppliedSource ?? await readFile(filePath, "utf8");
 
   if (sourceCode.length > 12000) {
     throw new Error("Source file exceeds context budget");

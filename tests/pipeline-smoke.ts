@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { scout } from "../agents/scout";
 import { redTeam } from "../agents/red-team";
 
@@ -19,7 +20,7 @@ async function main() {
     return;
   }
 
-  const plan = await redTeam(task, requirements);
+  const plan = await redTeam(task, requirements, readFileSync("tests/fixtures/scout-checkout.py", "utf8"));
 
   console.log("\nRED TEAM OUTPUT:\n");
   console.log(JSON.stringify(plan, null, 2));

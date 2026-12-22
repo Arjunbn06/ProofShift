@@ -125,7 +125,7 @@ def evaluate_benchmark(
         "p95_under_10_minutes": (p95_s is not None and p95_s < 600.0),
         "recovery_within_2_minutes": (max_recovery_s is not None and max_recovery_s <= 120.0),
         "six_continuous_hours": (continuous_hours is not None and continuous_hours >= 6.0),
-        "zero_additional_cost": (actual_additional_cost_inr == 0.0),
+        "zero_additional_cost": (actual_additional_cost_inr is not None and math.isclose(actual_additional_cost_inr, 0.0)),
     }
 
     return {

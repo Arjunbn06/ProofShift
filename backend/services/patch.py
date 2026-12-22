@@ -65,9 +65,6 @@ _FORBIDDEN_FILE_PATTERNS = (
     re.compile(r"\.(pem|key)$", re.IGNORECASE),
 )
 
-_DIFF_HEADER_RE = re.compile(r"^diff --git a/(.+?) b/(.+?)$")
-_OLD_FILE_RE = re.compile(r"^---\s+(?:a/)?(.+?)(?:\t.*)?$")
-_NEW_FILE_RE = re.compile(r"^\+\+\+\s+(?:b/)?(.+?)(?:\t.*)?$")
 _GIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{4,64}$")
 _UNSAFE_MODE_RE = re.compile(r"^(?:new|old|deleted|new file) mode\s+120000\b|^GIT binary patch\b|^Subproject commit\b")
 
@@ -181,10 +178,11 @@ def parse_and_validate_diff(
         if _UNSAFE_MODE_RE.match(line):
             raise PatchValidationError(f"Unsupported or unsafe diff directive: {line!r}")
 
-        git_match = _DIFF_HEADER_RE.match(line)
-        if git_match:
+        if line.startswith("diff --git "):
             in_hunk = False
-            left, right = git_match.group(1), git_match.group(2)
+            left, sep, right = line.removeprefix("diff --git a/").partition(" b/")
+            if not line.startswith("diff --git a/") or not sep or not left or not right or " b/" in right:
+                raise PatchValidationError("Malformed git header")
             for p in (left, right):
                 if p != "/dev/null":
                     norm = _normalize_diff_path(p)
@@ -194,10 +192,9 @@ def parse_and_validate_diff(
 
         if line.startswith("--- "):
             in_hunk = False
-            m = _OLD_FILE_RE.match(line)
-            if not m:
+            raw_path = line[4:].partition("\t")[0].strip().removeprefix("a/")
+            if not raw_path:
                 raise PatchValidationError(f"Malformed --- header: {line!r}")
-            raw_path = m.group(1).strip()
             if raw_path != "/dev/null":
                 norm = _normalize_diff_path(raw_path)
                 if norm not in files_seen:
@@ -206,10 +203,9 @@ def parse_and_validate_diff(
 
         if line.startswith("+++ "):
             in_hunk = False
-            m = _NEW_FILE_RE.match(line)
-            if not m:
+            raw_path = line[4:].partition("\t")[0].strip().removeprefix("b/")
+            if not raw_path:
                 raise PatchValidationError(f"Malformed +++ header: {line!r}")
-            raw_path = m.group(1).strip()
             if raw_path != "/dev/null":
                 norm = _normalize_diff_path(raw_path)
                 if norm not in files_seen:

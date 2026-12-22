@@ -425,6 +425,7 @@ def build_docker_run_command(
         mount_dest = "/tests" if test_mount.is_dir() else test_container_target
         cmd.extend(["-v", _format_mount_spec(test_mount, mount_dest, "ro")])
 
+    cmd.extend(["--group-add", str(reports.stat().st_gid)])
     cmd.extend(["-v", _format_mount_spec(reports, "/reports", "rw")])
     cmd.append(config.image)
     cmd.extend(pytest_cmd)
@@ -528,13 +529,12 @@ def run_pytest_in_sandbox(config: SandboxRunConfig) -> TestExecutionResult:
     if dest_junit_path.exists():
         dest_junit_path.unlink()
 
-    reports_tmp_dir = Path(tempfile.mkdtemp(prefix="proofshift_reports_"))
+    private_dir = Path(tempfile.mkdtemp(prefix="proofshift_reports_"))
     try:
-        # Ensure non-root container UID 10001 can write inside the temp reports dir on Linux.
-        try:
-            os.chmod(reports_tmp_dir, 0o777)
-        except OSError:
-            pass
+        # Only the child is mounted. The host parent remains owner-only.
+        reports_tmp_dir = private_dir / "reports"
+        reports_tmp_dir.mkdir(mode=0o700)
+        reports_tmp_dir.chmod(0o770)
 
         try:
             command = build_docker_run_command(
@@ -664,4 +664,4 @@ def run_pytest_in_sandbox(config: SandboxRunConfig) -> TestExecutionResult:
         )
         return _persist_result(output_dir, safe_label, result, stdout_text, stderr_text)
     finally:
-        shutil.rmtree(reports_tmp_dir, ignore_errors=True)
+        shutil.rmtree(private_dir, ignore_errors=True)

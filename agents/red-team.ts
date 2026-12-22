@@ -1,5 +1,4 @@
 import { cleanJSON } from "../contracts/json-clean";
-import { readFile } from "node:fs/promises";
 import { askLLM } from "../integrations/ollama";
 import type { BugTask } from "../contracts/types";
 
@@ -15,12 +14,11 @@ export interface TestPlan {
 export async function redTeam(
   task: BugTask,
   requirements: string,
+  sourceCode: string,
   llm: typeof askLLM = askLLM
 ): Promise<TestPlan> {
 
-  const sourceCode = await readFile(
-    task.filePath, "utf8"
-  );
+  if (!sourceCode.trim()) throw new Error("Missing source");
 
   const systemPrompt = `
 You are the Red Team Agent of ProofShift.

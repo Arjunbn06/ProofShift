@@ -255,7 +255,7 @@ def test_mocked_oom_exit_137_classified_clearly(tmp_path: Path):
     fake_proc.stdout = MagicMock()
     fake_proc.stdout.read.return_value = b""
     fake_proc.stderr = MagicMock()
-    fake_proc.stderr.read.return_value = b"Killed\n"
+    fake_proc.stderr.read.side_effect = [b"Killed\n", b""]
     fake_proc.wait.return_value = 137
 
     with (

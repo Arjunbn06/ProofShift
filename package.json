@@ -5,7 +5,9 @@
   "main": "index.js",
   "scripts": {
     "test": "vitest run",
+    "coverage": "vitest run --coverage && .venv/bin/python -m coverage run -m pytest tests && .venv/bin/python -m coverage xml -o coverage/python.xml && .venv/bin/python -m coverage report",
     "night": ".venv/bin/python -m backend.night",
+    "omega:smoke": "tsx orchestration/arithmetic-smoke.ts",
     "tirion:smoke": "tsx tests/tirion-smoke.ts"
   },
   "repository": {

@@ -347,8 +347,9 @@ export default function App() {
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900 p-4">
               <div className="flex items-center gap-3">
-                <label className="text-xs uppercase text-slate-400">Select Run</label>
+                <label htmlFor="run-select" className="text-xs uppercase text-slate-400">Select Run</label>
                 <select
+                  id="run-select"
                   value={selectedRunId || ""}
                   onChange={(e) => setSelectedRunId(e.target.value)}
                   className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-sm"

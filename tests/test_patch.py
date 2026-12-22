@@ -150,3 +150,9 @@ def test_git_archive_snapshot_resolves_base_sha(tmp_path: Path):
     assert res.success is True
     assert res.resolved_base_sha == sha
     assert (res.snapshot_dir / "src" / "pricing" / "calculator.py").read_text(encoding="utf-8") == "x = 2\n"
+
+
+@pytest.mark.parametrize("header", ["diff --git a/" + "a"*50000, "--- a/\tdate", "+++ b/\tdate"])
+def test_reject_malformed_headers(header):
+    with pytest.raises(PatchValidationError):
+        parse_and_validate_diff(header + "\n" + VALID_PATCH.read_text(), ["src/pricing/"])

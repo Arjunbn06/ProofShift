@@ -14,7 +14,12 @@ export interface TirionResult {
 export function verifyBuild(r:TirionResult){
   if(r.exit_code!==0 || r.outcome?.status!=='completed' || !r.session_id ||
      !(r.model_steps>0 && r.tools?.calls>0 && r.tools.successes>0) ||
-     r.tools.errors!==0 || r.tools.denials!==0) throw Error('Unverified Tirion build')
+     r.tools.errors!==0 || r.tools.denials!==0) {
+    const count=(value:unknown)=>Number.isSafeInteger(value)?value:'unknown'
+    throw Error('Unverified Tirion build: steps='+count(r.model_steps)+
+      ' calls='+count(r.tools?.calls)+' successes='+count(r.tools?.successes)+
+      ' errors='+count(r.tools?.errors)+' denials='+count(r.tools?.denials))
+  }
 }
 
 export async function runTirion(prompt:string, cwd:string){
@@ -32,7 +37,7 @@ export async function runTirion(prompt:string, cwd:string){
     '--prompt-permission-mode','fail-on-ask','--timeout','180','--max-model-requests','6',
     '--format','result-json','--prompt',prompt
   ],{cwd,env,timeout:205000,maxBuffer:1048576}).catch(e=>{
-    throw Error('Tirion process failed ('+e.code+'): '+String(e.stderr||'').slice(-1100))
+    throw Error('Tirion process failed ('+e.code+')')
   })
   const r:TirionResult=JSON.parse(stdout)
   verifyBuild(r)

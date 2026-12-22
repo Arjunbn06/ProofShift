@@ -58,7 +58,7 @@ export async function pipeline(job:Job,mode:'ollama'|'tirion'|'fixture',root:str
     async red(){
       let assertion=fixture?.test
       if(!fixture){
-        s.plan=await redTeam(s.task!,requirements)
+        s.plan=await redTeam(s.task!,requirements,source)
         const raw=await askLLM('Return only JSON. Encode one failing case from the plan. Use positional arguments. For an exception use {"args":[1,-1],"raises":"ValueError"}. Otherwise use {"args":[1,2],"expected":2}. Use the required behavior.',JSON.stringify({fn,requirements,plan:s.plan}))
         assertion=JSON.parse(raw)
       }
