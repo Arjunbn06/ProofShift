@@ -122,3 +122,49 @@ def test_overnight_checkpoint_and_report(tmp_path, monkeypatch):
     assert result["targets"][0]["status"] == "No documented suspicion"
     assert result["evidence_references"] == []
     assert result["actual_additional_cost_inr"] is None
+
+
+@pytest.mark.docker_integration
+def test_overnight_real_patch_cannot_bypass_sonar(tmp_path, monkeypatch):
+    """Feed a controlled proposal through the actual API, worker, and Docker."""
+    import subprocess
+    from argparse import Namespace
+    from backend.night import overnight
+
+    repo = tmp_path / "repo"
+    src = repo / "src"
+    src.mkdir(parents=True)
+    original = 'def total(a,b):\n    """Add."""\n    return a-b\n'
+    (src / "calc.py").write_text(original)
+    (repo / "tests").mkdir()
+    (repo / "tests/test_calc.py").write_text("from calc import total\ndef test_zero(): assert total(5,0)==5\n")
+    for args in (["init","-q"],["add","src","tests"],["-c","user.name=Test","-c",
+                 "user.email=local@example.invalid","commit","--no-gpg-sign","-qm","fixture"]):
+        subprocess.run(["git",*args],cwd=repo,check=True)
+    root=tmp_path/"runs"
+    monkeypatch.setenv("RUNS_DIR",str(root))
+    monkeypatch.setenv("DATABASE_URL","sqlite:///"+str(tmp_path/"audit.db"))
+    monkeypatch.setenv("EVENTS_LOG_PATH",str(tmp_path/"events.jsonl"))
+    monkeypatch.setenv("SONAR_ENABLED","false")
+    monkeypatch.setenv("GITHUB_PUBLISH_ENABLED","false")
+    monkeypatch.setenv("PROOFSHIFT_LOCAL_ONLY","1")
+    real_run=subprocess.run
+    def controlled(command, **kw):
+        if command[0]!="node_modules/.bin/tsx":
+            return real_run(command,**kw)
+        assert kw["env"]["PROOFSHIFT_LOCAL_ONLY"]=="1"
+        key=command[-1]
+        assert stage("probe",key,{"args":[2,3],"expected":5})=="confirmed"
+        assert stage("patch",key,original.replace("a-b","a+b"))=="ready"
+        stage("save",key,{"next":5,"build":{"provider":"fixture"}})
+    monkeypatch.setattr(subprocess,"run",controlled)
+    args=Namespace(repo=repo,source="src",hours=0.1,seed=11)
+    overnight(args)
+    report,=root.rglob("morning.json")
+    row=json.loads(report.read_text())["targets"][0]
+    assert row["status"]=="rejected",row
+    assert row["gates"]["patched_reproducer_passed"]
+    assert row["gates"]["zero_regressions"]
+    assert not row["gates"]["sonar_quality_gate_passed"]
+    assert row["sonar"]["quality_gate_status"]=="UNVERIFIED"
+    assert (src/"calc.py").read_text()==original

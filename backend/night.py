@@ -43,6 +43,23 @@ def discover(root, source, allowed):
                            fn=fn.name, source=source, requirements=f"{fn.name}({ast.unparse(fn.args)})\n{doc}")
 
 
+def accepts_example(job, original, example):
+    """Check arity without importing or executing repository code."""
+    fn = next(node for node in ast.parse(original).body
+              if isinstance(node, ast.FunctionDef) and node.name == job["fn"])
+    args = fn.args
+    positional = args.posonlyargs + args.args
+    values = example["args"]
+    if (len(values) < len(positional) - len(args.defaults)
+            or (not args.vararg and len(values) > len(positional))
+            or any(default is None for default in args.kw_defaults)):
+        return False
+    for param in positional[:len(values)]:
+        if param.annotation and ast.unparse(param.annotation) in {"Path", "pathlib.Path", "Engine", "Session"}:
+            return False
+    return True
+
+
 def reproducer(job, example):
     if not isinstance(example, dict) or set(example) != {"args", "expected"} or not isinstance(example["args"], list):
         raise ValueError("Expected one positional return-value example")
@@ -91,8 +108,16 @@ def stage(action, key, data):
     if action not in ("probe", "patch"):
         raise ValueError("Invalid action")
     if action == "probe":
+        if isinstance(data, dict) and data.get("unsupported") is True:
+            return "No deterministic example"
         test = folder / "test_reproducer.py"
-        publish(test, reproducer(job, data), root=root)
+        try:
+            script = reproducer(job, data)
+        except ValueError:
+            return "Invalid model example"
+        if not accepts_example(job, original, data):
+            return "Unsupported positional example"
+        publish(test, script, root=root)
         result = run_pytest_in_sandbox(SandboxRunConfig(
             workspace_dir=Path(job["root"]), output_dir=contained(folder, "probe"),
             test_mount_path=test, pythonpath_subdir=job["source"], label="docstring",
@@ -101,7 +126,7 @@ def stage(action, key, data):
         if result.status == "passed":
             return "matched"
         if result.failure_kind != "assertion" or result.failed != 1 or result.collected != 1:
-            raise RuntimeError(f"Unconfirmed probe: {result.status}/{result.failure_kind}")
+            return f"Unconfirmed probe: {result.status}/{result.failure_kind}"
         return "confirmed"
     data = data.rstrip() + "\n"
     before, after = ast.parse(original), ast.parse(data)
@@ -157,6 +182,8 @@ def overnight(args):
     worker = app.state.worker
     rows = {}
     env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "DOCKER_HOST") if k in os.environ}
+    if os.environ.get("PROOFSHIFT_LOCAL_ONLY") == "1":
+        env["PROOFSHIFT_LOCAL_ONLY"] = "1"
     env["RUNS_DIR"] = str(root)
     env["DOCKER_IMAGE"] = settings.docker_image
     start = time.time()
@@ -217,9 +244,25 @@ def overnight(args):
         raise SystemExit(2)
 
 
+def dispatch(request):
+    if not isinstance(request, dict) or set(request) != {"action", "key", "data"}:
+        raise ValueError("Invalid stage request")
+    action, key, data = request["action"], request["key"], request["data"]
+    if not isinstance(key, str) or action not in ("load", "save", "test", "probe", "patch"):
+        raise ValueError("Invalid stage action or identifier")
+    if action in ("load", "test") and data is not None:
+        raise ValueError("Unexpected stage payload")
+    if action == "save" and (not isinstance(data, dict) or type(data.get("next")) is not int
+                             or not 0 <= data["next"] <= 5):
+        raise ValueError("Invalid checkpoint")
+    if action == "patch" and not isinstance(data, str):
+        raise ValueError("Invalid source")
+    return stage(action, key, data)
+
+
 if __name__ == "__main__":
-    if sys.argv[1:2] and sys.argv[1] in {"load", "save", "test", "probe", "patch"}:
-        print(stage(sys.argv[1], sys.argv[2], json.load(sys.stdin)))
+    if sys.argv[1:] == ["stage"]:
+        print(dispatch(json.load(sys.stdin)))
     else:
         parser = argparse.ArgumentParser()
         parser.add_argument("repo", type=Path)

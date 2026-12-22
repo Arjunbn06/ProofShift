@@ -25,3 +25,23 @@ it('generates literal assertions and rejects executable names',()=>{
   expect(()=>generate('foo',[{args:[],raises:'Exception()'}])).toThrow()
   expect(()=>generate('foo',[{args:[]}])).toThrow()
 })
+it('preserves API route boundaries and rejects unsuccessful responses',async()=>{
+  const fetch=vi.fn().mockResolvedValue({ok:true,json:async()=>[]})
+  vi.stubGlobal('fetch',fetch)
+  await api.health()
+  await api.metricsSummary()
+  await api.resourceSamples()
+  await api.listRuns()
+  await api.getRun('R01')
+  await api.getRunLogs('R01')
+  await api.createRun({case_id:'case'})
+  await api.stageStubArtifacts('R01')
+  expect(fetch.mock.calls.map(([url])=>url)).toEqual(['/api/health','/api/metrics/summary',
+    '/api/metrics/resources?limit=60','/api/runs','/api/runs/R01','/api/runs/R01/logs',
+    '/api/runs','/api/runs/R01/stub-artifacts'])
+  expect(fetch.mock.calls.at(-1)![1].method).toBe('POST')
+  expect(()=>api.getRun(null)).toThrow()
+  expect(()=>api.resourceSamples(0)).toThrow()
+  fetch.mockResolvedValueOnce({ok:false,status:404,statusText:'Missing',text:async()=>'not found'})
+  await expect(api.getRun('R02')).rejects.toThrow('404 Missing: not found')
+})

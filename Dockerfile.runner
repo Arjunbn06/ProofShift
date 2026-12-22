@@ -12,7 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp
 
 # Keep dependencies minimal and pinned to match the platform test runner.
-RUN python -m pip install --only-binary :all: --no-cache-dir "pytest==9.2.0" \
+RUN python -m pip install --only-binary :all: --no-cache-dir "pytest==9.2.0" "psutil==7.2.2" "SQLAlchemy==2.1.10" \
     && groupadd --gid 10001 runner \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin runner \
     && mkdir -p /workspace /tests /reports \

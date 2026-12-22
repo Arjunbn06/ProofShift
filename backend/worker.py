@@ -22,6 +22,16 @@ from backend.services.sonar import SonarConfig, SonarService
 from backend.services.verifier import PipelineConfig, VerificationPipeline
 
 
+def _complete_gates(gates, benchmark):
+    required = {"original_reproducer_failed_as_expected", "patched_reproducer_passed",
+                "zero_regressions", "authorized_files_only", "within_execution_limits",
+                "sonar_quality_gate_passed", "zero_new_high_severity_issues"}
+    if benchmark:
+        required.add("hidden_behavior_passed")
+    return (isinstance(gates, dict) and required.issubset(gates)
+            and all(value is True for value in gates.values()))
+
+
 def _required_artifacts_present(run_dir: Path) -> bool:
     return (
         (run_dir / "test_reproducer.py").is_file()
@@ -194,7 +204,7 @@ class RunWorker:
                             if (results_doc["judge_decision"]["selected_candidate"] != "A"
                                     or evidence["verification_status"] != "verified"
                                     or evidence["sonarqube_quality_gate_status"] != "OK"
-                                    or not evidence["gates"] or not all(evidence["gates"].values())):
+                                    or not _complete_gates(evidence["gates"], self.settings.benchmark_mode)):
                                 raise ValueError("Incomplete verification evidence")
                         with session.begin_nested():
                             persist_results_to_db(session, run, results_doc, results_path)

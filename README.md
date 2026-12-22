@@ -41,3 +41,11 @@ npm run build --prefix dashboard
 ```
 
 Codex assisted with implementation. Credit Tirion for a repair only when its recorded session reports a successful tool action and the expected file changed. The development pricing fixture and controlled Omega benchmark are test fixtures. Their outcomes do not measure model repair accuracy or establish hackathon eligibility.
+
+### Repair and coverage checks
+
+Run `npm run coverage` with Docker running to generate both coverage reports. The scanner reads `coverage/python.xml` and `coverage/lcov.info` and waits for the configured quality gate. Keep the main SonarCloud project separate from the two disposable comparison projects.
+
+Run `npm run repair:verify` for a synthetic arithmetic repair using Omega, Tirion's free model, Docker and SonarCloud. Configure the token, organization and two dedicated project keys privately. Exit code 2 means the comparison did not verify the repair. A successful Docker run alone cannot verify it. Rebuild the runner after changing Dockerfile.runner. Set `PROOFSHIFT_LOCAL_ONLY=1` for local-only repairs in `npm run night`.
+
+The property audit is separate from autonomous repairs. For seeds logged at revision 43d093f, replay with that revision. Later versions enumerate all 432 combinations of depth and invalid prefixes in each cycle. Seed and index determine the names and starting position. No security decisions depend on unpredictable test inputs.

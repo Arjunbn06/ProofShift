@@ -194,7 +194,14 @@ def test_restart_recovery_preserves_completed_results_and_requeues_in_flight(tmp
         "status": "verified",
         "terminal_reason": "Recovered evidence",
         "candidates": {"A": {"verification_status": "verified", "sonarqube_quality_gate_status": "OK",
-                              "gates": {"sonar_quality_gate_passed": True}}},
+                              "gates": {"sonar_quality_gate_passed": True,
+                                        "original_reproducer_failed_as_expected": True,
+                                        "patched_reproducer_passed": True,
+                                        "hidden_behavior_passed": True,
+                                        "zero_regressions": True,
+                                        "authorized_files_only": True,
+                                        "within_execution_limits": True,
+                                        "zero_new_high_severity_issues": True}}},
         "judge_decision": {"selected_candidate": "A", "reason": "ok", "decided_by": "test"},
     }
     (r1_dir / "results.json").write_text(json.dumps(saved_results), encoding="utf-8")
@@ -245,3 +252,30 @@ def test_live_docker_end_to_end_stub_run(tmp_path: Path):
         assert results["status"] == "verified"
         assert results["judge_decision"]["selected_candidate"] == "A"
         assert results["candidates"]["A"]["verification_status"] == "verified"
+
+
+@pytest.mark.parametrize("change",["wrong_id","incomplete","string","failed_gate","wrong_candidate","bad_sonar","corrupt"])
+def test_recovery_requeues_untrustworthy_evidence(tmp_path, change):
+    settings=_make_settings(tmp_path)
+    app=create_app(settings)
+    with app.state.session_factory() as session:
+        session.add(Run(run_id="R01",case_id="C01",base_sha="abc1234",seed=1,status="testing",attempt=1))
+        session.commit()
+    folder=settings.runs_dir/"R01"
+    folder.mkdir(parents=True,exist_ok=True)
+    gates={key:True for key in ("sonar_quality_gate_passed","original_reproducer_failed_as_expected",
+        "patched_reproducer_passed","hidden_behavior_passed","zero_regressions","authorized_files_only",
+        "within_execution_limits","zero_new_high_severity_issues")}
+    if change=="incomplete":
+        del gates["hidden_behavior_passed"]
+    if change in ("string","failed_gate"):
+        gates["zero_regressions"]="false" if change=="string" else False
+    record={"run_id":"R02" if change=="wrong_id" else "R01","case_id":"C01","seed":1,
+            "base_sha":"abc1234","status":"verified",
+            "judge_decision":{"selected_candidate":"B" if change=="wrong_candidate" else "A"},
+            "candidates":{"A":{"verification_status":"verified","gates":gates,
+                              "sonarqube_quality_gate_status":"ERROR" if change=="bad_sonar" else "OK"}}}
+    (folder/"results.json").write_text("{" if change=="corrupt" else json.dumps(record))
+    assert app.state.worker.recover_interrupted_runs()==1
+    with app.state.session_factory() as session:
+        assert session.execute(select(Run)).scalar_one().status=="queued"

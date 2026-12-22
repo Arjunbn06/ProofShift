@@ -1,6 +1,5 @@
 """Run a replayable batch of positive and negative ProofShift contract checks."""
 import json
-import random
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,19 +10,23 @@ from backend.services.sandbox import SandboxSecurityError, validate_safe_relativ
 
 
 def check_batch(seed, count):
-    rng = random.Random(seed)
+    # Enumerate a balanced, replayable matrix. Seeds label cases, never secrets.
+    if type(seed) is not int or not 0 <= seed < 2**48 or count < 0:
+        raise ValueError("Invalid seed or count")
     counts = dict(accepted=0, rejected=0, mismatches=0)
     failures = []
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "linked").symlink_to(root.parent)
         for index in range(count):
-            parts = ["p" + format(rng.getrandbits(48), "x") for _ in range(rng.randrange(1, 7))]
-            name = "/".join(parts) + ".py"
-            bad = rng.choice(["../", "/abs/", "p/../../", "C:/", "p\\..\\", "x\x00/"])
-            diff_path = rng.choice(["backend_other/", "backend/../", "/backend/", "backend/tests/"])
+            case = seed + index
+            depth = 1 + (case // 72) % 6
+            name = "/".join(f"p{seed:x}_{index:x}_{i}" for i in range(depth)) + ".py"
+            bad = ["../", "/abs/", "p/../../", "C:/", "p\\..\\", "x\x00/"][case % 6]
+            diff_path = ["backend_other/", "backend/../", "/backend/", "backend/tests/"][(case // 6) % 4]
+            escape = ["linked/", "../", "/"][(case // 24) % 3]
             for kind, path, valid in [
-                ("artifact", name, True), ("artifact", rng.choice(["linked/", "../", "/"]) + name, False),
+                ("artifact", name, True), ("artifact", escape + name, False),
                 ("sandbox", name, True), ("sandbox", bad + name, False),
                 ("patch", "backend/" + name, True), ("patch", diff_path + name, False)
             ]:
